@@ -72,6 +72,7 @@ class BrainTest {
         offline = { t, _, _, _ -> offlineCalls++; offlineAnswer(t)?.let { Outcome(it, "", "離線模型") } },
         detect = { t, jp -> TextRules.languageByScript(t, jp) ?: "en" },
         gemini = Gemini("http://127.0.0.1:${server.localPort}/"),
+        now = { clock },
     )
 
     private fun run(brain: Brain, log: List<String>, wanted: List<Int> = log.indices.toList(), force: Boolean = false) = runBlocking {
@@ -163,6 +164,45 @@ class BrainTest {
         statusFor = { if (it == "gemini-helium") 503 else 200 }
         assertEquals("Gemini", run(brain(), listOf(easy))[0]!!.engine)
         assertEquals(listOf("gemini-helium", "gemini-3.1-flash-lite"), requests.map { it.getString("model") })
+    }
+
+    @Test fun busyProIsLeftAloneForAWhile() {
+        prefs.tone = Tone.BUSINESS
+        statusFor = { if (it == "gemini-helium") 503 else 200 }
+        val brain = brain()
+        run(brain, listOf(easy))
+        run(brain, listOf(hard))
+        assertEquals(1, requests.count { it.getString("model") == "gemini-helium" })
+        clock += 6 * 60_000
+        run(brain, listOf("$hard また今度"))
+        assertEquals(2, requests.count { it.getString("model") == "gemini-helium" })
+    }
+
+    @Test fun aPassingFaultIsTriedOnceMore() {
+        var light = 0
+        statusFor = { if (it == "gemini-helium" || light++ == 0) 503 else 200 }
+        val brain = brain()
+        assertEquals("Gemini", run(brain, listOf(hard))[0]!!.engine)
+        assertEquals(2, light)
+        assertNull(brain.notice)
+    }
+
+    @Test fun readsHowLongToWait() {
+        assertEquals(6104, Gemini.failure(429, "You exceeded your current quota. Please retry in 6.104364287s.").retryAfter)
+        assertEquals(19_390_402, Gemini.failure(429, "Please retry in 5h23m10.402093676s.").retryAfter)
+        assertEquals(850, Gemini.failure(429, "Please retry in 850ms.").retryAfter)
+        assertTrue(Gemini.failure(429, "exceeded your current quota").quota)
+        assertEquals(0, Gemini.failure(503, "").retryAfter)
+    }
+
+    @Test fun failureSaysWhatReallyHappened() {
+        statusFor = { 429 }
+        val brain = brain()
+        run(brain, listOf(hard))
+        assertEquals("Gemini 忙線。已改用離線翻譯", brain.notice)
+        offlineAnswer = { null }
+        assertTrue(run(brain, listOf(hard)).isEmpty())
+        assertEquals("Gemini 忙線。離線模型尚未下載，因此未翻譯", brain.notice)
     }
 
     @Test fun geminiDownUsesOfflineAndIsRetriedLater() {

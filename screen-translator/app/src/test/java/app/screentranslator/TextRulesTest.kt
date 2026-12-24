@@ -62,4 +62,14 @@ class TextRulesTest {
         assertTrue(TextRules.isChrome("下午 3:05") && TextRules.isChrome("既読 2") && TextRules.isChrome("10:20 AM"))
         assertFalse(TextRules.isChrome("下午 3:05 到貨"))
     }
+
+    @Test fun numbersWrittenAnotherWayAreNotReported() {
+        assertEquals(emptyList<String>(), TextRules.missingFacts("Could you do 10% off?", "可以打九折嗎？"))
+        assertEquals(emptyList<String>(), TextRules.missingFacts("5% off po", "打95折"))
+        assertEquals(listOf("10"), TextRules.missingFacts("10% off", "可以打八折嗎？"))
+        assertEquals(emptyList<String>(), TextRules.missingFacts("明天早上11點開門", "Magbubukas kami ng 11:00 AM"))
+        assertEquals(listOf("11"), TextRules.missingFacts("早上11點", "12:00 AM"))
+        assertEquals(emptyList<String>(), TextRules.missingFacts("hanggang 9pm?", "到晚上9點嗎？"))
+        assertEquals(listOf("RX-7X"), TextRules.missingFacts("RX-7X 9pm", "9點"))
+    }
 }

@@ -68,7 +68,8 @@ class LocalModel(private val libDir: String) {
 class ModelPack(private val context: Context) {
     sealed interface State
     data object Missing : State
-    data class Downloading(val percent: Int) : State
+    data class Downloading(val percent: Int, val waiting: Boolean) : State
+    data class Failed(val reason: String) : State
     data object Unverified : State
     data object Ready : State
 
@@ -88,20 +89,28 @@ class ModelPack(private val context: Context) {
             val done = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
             return when (c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))) {
                 DownloadManager.STATUS_SUCCESSFUL -> Unverified
-                DownloadManager.STATUS_FAILED -> Missing
-                else -> Downloading((done * 100 / SIZE).toInt())
+                DownloadManager.STATUS_FAILED -> Failed(
+                    when (c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))) {
+                        DownloadManager.ERROR_INSUFFICIENT_SPACE -> NO_SPACE
+                        else -> "連線中斷，請確認 Wi-Fi 後重試"
+                    }
+                )
+                else -> Downloading((done * 100 / SIZE).toInt(), c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) == DownloadManager.STATUS_PAUSED)
             }
         }
         return Missing
     }
 
-    fun start() {
+    /** Returns why the download cannot start, or null when it has. */
+    fun start(): String? {
         delete()
+        if (context.filesDir.usableSpace < SIZE * 2 + 100_000_000) return NO_SPACE
         val request = DownloadManager.Request(Uri.parse(URL))
             .setTitle("離線翻譯模型")
             .setAllowedOverMetered(false)
             .setDestinationUri(Uri.fromFile(incoming))
         store.edit().putLong("id", downloads.enqueue(request)).apply()
+        return null
     }
 
     /** Copies while hashing, so the file that is used is exactly the one that was checked. */
@@ -128,6 +137,7 @@ class ModelPack(private val context: Context) {
         private const val NAME = "hy-mt1.5-1.8b-q4_k_m.gguf"
         private const val REVISION = "265b2e615a7dc9b06c435dc878829ad99a512ba2"
         const val URL = "https://huggingface.co/tencent/HY-MT1.5-1.8B-GGUF/resolve/$REVISION/HY-MT1.5-1.8B-Q4_K_M.gguf"
+        private const val NO_SPACE = "手機空間不足，下載及核對時需要約 2.4 GB"
         const val SIZE = 1133080512L
         const val SHA256 = "4383ac0c3c8e476de98ff979c2a3f069f8c4fb385e7860cf2d28da896cc477c7"
 

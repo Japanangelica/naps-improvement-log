@@ -83,13 +83,24 @@ object TextRules {
     /** Numbers and model codes of the source that the translation lost. Costs no API call. */
     fun missingFacts(source: String, output: String): List<String> {
         fun plain(s: String) = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFKC)
-        val from = plain(source)
+        val from = plain(source).replace(clock, "$1 ")
         val to = plain(output)
         val codes = model.findAll(from).map { it.value }.toList()
         val rest = codes.fold(from) { s, c -> s.replace(c, " ") }
         val have = number.findAll(to).map { it.value.replace(",", "") }.toSet()
         return (codes.filter { !to.contains(it, ignoreCase = true) } +
-            number.findAll(rest).map { it.value }.filter { it.replace(",", "") !in have && !spelledOut(it, to) }).distinct()
+            number.findAll(rest).map { it.value }.filter { it.replace(",", "") !in have && !spelledOut(it, to) && !sameMeaning(it, from, to) }).distinct()
+    }
+
+    private val clock = Regex("(\\d)\\s*(?:am|pm)\\b", RegexOption.IGNORE_CASE)
+
+    /** 11點 may become 11:00, and 10% off is 九折 in Chinese. */
+    private fun sameMeaning(n: String, source: String, output: String): Boolean {
+        if (Regex("(?<!\\d)${Regex.escape(n)}:00").containsMatchIn(output)) return true
+        val off = n.toIntOrNull()?.takeIf { it in 1..99 && Regex("(?<!\\d)$n\\s*%").containsMatchIn(source) } ?: return false
+        val rate = (100 - off).toString().removeSuffix("0")
+        val han = rate.map { "零一二三四五六七八九"[it - '0'] }.joinToString("")
+        return Regex("(?<![\\d一二三四五六七八九])(?:$rate|$han)\\s*折").containsMatchIn(output)
     }
 
     /** 2 may properly become 兩, ふたつ or two; 1/15 stays strict because its digits remain. */

@@ -46,6 +46,22 @@ class SmokeTest {
         save(column, "settings")
     }
 
+    @Test fun settingsFollowTheFloatingMenu() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val prefs = Prefs(controller.get())
+        controller.pause()
+        prefs.mode = Mode.PRECISE
+        controller.resume()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        fun spinners(v: View): List<android.widget.Spinner> = when (v) {
+            is android.widget.Spinner -> listOf(v)
+            is ViewGroup -> (0 until v.childCount).flatMap { spinners(v.getChildAt(it)) }
+            else -> emptyList()
+        }
+        assertEquals("高精度", spinners(controller.get().window.decorView).first { it.contentDescription == "翻譯模式" }.selectedItem)
+        assertEquals(Mode.PRECISE, prefs.mode)
+    }
+
     @Test fun convertsToTraditional() {
         val t = Engine.traditionalConverter()!!
         fun convert(s: String) = TextRules.polish("", t.transliterate(s), "ja", "zh", emptyMap())
@@ -83,7 +99,7 @@ class SmokeTest {
         assertNull(menu())
         fun message() = ReflectionHelpers.getField<TextView?>(service, "message")
         assertEquals("請先點一下要翻譯的輸入框", message()!!.text.toString())
-        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(4))
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(7))
         assertNull(message())
 
         // One touch on the bubble reaches the open menu as an outside touch and must not reopen it.
@@ -94,6 +110,15 @@ class SmokeTest {
         touch(bubble, android.view.MotionEvent.ACTION_UP)
         assertNull(menu())
         assertEquals("譯", bubble.text.toString())
+        val app = RuntimeEnvironment.getApplication()
+        bubble.performClick()
+        app.sendBroadcast(android.content.Intent(android.content.Intent.ACTION_SCREEN_OFF))
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertNull(menu())
+        assertEquals(View.GONE, bubble.visibility)
+        app.sendBroadcast(android.content.Intent(android.content.Intent.ACTION_USER_PRESENT))
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(View.VISIBLE, bubble.visibility)
         service.onDestroy()
     }
 

@@ -1,9 +1,14 @@
 package app.screentranslator
 
 import android.accessibilityservice.AccessibilityService
+import android.app.KeyguardManager
 import android.annotation.SuppressLint
 import android.content.ClipData
+import android.content.BroadcastReceiver
 import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -51,6 +56,8 @@ class TranslatorService : AccessibilityService() {
     private val pack by lazy { ModelPack(this) }
     private lateinit var bubble: TextView
     private lateinit var bubblePosition: LayoutParams
+    private var bubbleOnRight = true
+    private var bubbleHeight = 1 / 3f
     private var menu: View? = null
     private var closedByTouch = -1L // downTime of the touch outside the menu that closed it
     private lateinit var brain: Brain
@@ -61,6 +68,20 @@ class TranslatorService : AccessibilityService() {
     private var job: Job? = null
     private var replaced: Replaced? = null
 
+    /** Nothing of ours, above all no translated chat, belongs on the lock screen. */
+    private val lockWatch = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_OFF) {
+                closeMenu()
+                closeResult()
+                closeMessage()
+            }
+            val locked = intent.action != Intent.ACTION_USER_PRESENT &&
+                (intent.action == Intent.ACTION_SCREEN_OFF || getSystemService(KeyguardManager::class.java).isKeyguardLocked)
+            bubble.visibility = if (locked) View.GONE else View.VISIBLE
+        }
+    }
+
     override fun onServiceConnected() {
         windows = getSystemService(WindowManager::class.java)
         prefs = Prefs(this)
@@ -70,6 +91,11 @@ class TranslatorService : AccessibilityService() {
         brain = Brain(prefs, app.usage, app.cache, offline = ::translateOffline, detect = engine::detect)
         app.brain = brain
         addBubble()
+        registerReceiver(lockWatch, IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        })
+        if (getSystemService(KeyguardManager::class.java).isKeyguardLocked) bubble.visibility = View.GONE // after a restart
         scope.launch {
             while (true) {
                 delay(60_000)
@@ -86,12 +112,14 @@ class TranslatorService : AccessibilityService() {
         if (!::bubble.isInitialized) return
         closeMenu()
         closeResult()
-        placeBubble(bubblePosition.x, bubblePosition.y)
+        val screen = windows.currentWindowMetrics.bounds
+        placeBubble(if (bubbleOnRight) screen.width() else 0, (bubbleHeight * screen.height()).toInt())
     }
 
     override fun onDestroy() {
         if (::bubble.isInitialized) {
             scope.cancel()
+            unregisterReceiver(lockWatch)
             (applicationContext as App).brain = null
             closeMenu()
             closeResult()
@@ -148,7 +176,7 @@ class TranslatorService : AccessibilityService() {
             covered = keyboardAndBars()
             capture()
         } finally {
-            bubble.visibility = View.VISIBLE
+            if (!getSystemService(KeyguardManager::class.java).isKeyguardLocked) bubble.visibility = View.VISIBLE
         }
         val source = prefs.screenSource
         // Some apps hide their text from other apps; then it is read from the picture.
@@ -256,9 +284,9 @@ class TranslatorService : AccessibilityService() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: UserError) {
-                toast(e.message!!)
+                toast(e.message!!, long = true)
             } catch (e: Exception) {
-                toast("翻譯失敗，原文已保留：${e.localizedMessage}")
+                toast("翻譯失敗，原文已保留：${e.localizedMessage}", long = true)
             } finally {
                 slow.cancel()
                 bubble.text = "譯"
@@ -336,7 +364,8 @@ class TranslatorService : AccessibilityService() {
                     if (dragging) placeBubble(startX + dx.toInt(), startY + dy.toInt())
                 }
                 // The same touch may already have closed the menu; do not open it again.
-                MotionEvent.ACTION_UP -> if (!dragging && e.downTime != closedByTouch) v.performClick()
+                MotionEvent.ACTION_UP -> if (dragging) settleBubble() else if (e.downTime != closedByTouch) v.performClick()
+                MotionEvent.ACTION_CANCEL -> if (dragging) settleBubble()
             }
             true
         }
@@ -344,6 +373,14 @@ class TranslatorService : AccessibilityService() {
         bubblePosition.x = screen.width() - size
         bubblePosition.y = screen.height() / 3
         windows.addView(bubble, bubblePosition)
+    }
+
+    /** Rests at the nearer edge, where it covers the least, and remembers where for when the screen turns. */
+    private fun settleBubble() {
+        val screen = windows.currentWindowMetrics.bounds
+        bubbleOnRight = bubblePosition.x + bubblePosition.width / 2 >= screen.width() / 2
+        bubbleHeight = bubblePosition.y.toFloat() / screen.height()
+        placeBubble(if (bubbleOnRight) screen.width() else 0, bubblePosition.y)
     }
 
     private fun placeBubble(x: Int, y: Int) {

@@ -34,6 +34,7 @@ class MainActivity : Activity() {
     private val scope = MainScope()
     private lateinit var prefs: Prefs
     private lateinit var column: LinearLayout
+    private lateinit var progress: TextView
     private lateinit var serviceStatus: TextView
     private lateinit var modelStatus: TextView
     private lateinit var download: Button
@@ -43,6 +44,7 @@ class MainActivity : Activity() {
     private lateinit var packButton: Button
     private val pack by lazy { ModelPack(this) }
     private var packWatch: Job? = null
+    private val pickers = ArrayList<() -> Unit>()
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -67,6 +69,8 @@ class MainActivity : Activity() {
         val bars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
         window.insetsController?.setSystemBarsAppearance(if (dark) 0 else bars, bars)
 
+        progress = text("")
+
         heading("1. 開啟懸浮按鈕")
         serviceStatus = text("")
         button("開啟無障礙設定") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
@@ -80,10 +84,13 @@ class MainActivity : Activity() {
         keyStatus = text("")
         val key = field("貼上 API 金鑰", "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
         button("儲存金鑰") {
-            if (key.text.isNotBlank()) prefs.apiKey = key.text.toString()
+            if (key.text.isBlank()) return@button toast("請先貼上金鑰")
+            prefs.apiKey = key.text.toString()
             key.text.clear()
             refreshUsage()
+            checkKey()
         }
+        button("測試金鑰") { if (prefs.apiKey.isEmpty()) toast("尚未設定金鑰") else checkKey() }
         button("移除金鑰") { prefs.apiKey = ""; refreshUsage() }
         usageStatus = text("")
         text("每日上限（美元）")
@@ -91,18 +98,22 @@ class MainActivity : Activity() {
         text("每月上限（美元）")
         val monthly = field("2.00", prefs.monthlyCap.toString(), DECIMAL)
         button("儲存上限") {
-            daily.text.toString().toDoubleOrNull()?.let { prefs.dailyCap = it }
-            monthly.text.toString().toDoubleOrNull()?.let { prefs.monthlyCap = it }
+            val day = daily.text.toString().toDoubleOrNull()
+            val month = monthly.text.toString().toDoubleOrNull()
+            if (day == null || month == null) return@button toast("請輸入數字，例如 0.10")
+            prefs.dailyCap = day
+            prefs.monthlyCap = month
             refreshUsage()
+            toast("已儲存")
         }
-        picker("翻譯模式", Mode.entries.associate { it.name to it.label }, prefs.mode.name) { prefs.mode = Mode.valueOf(it) }
-        picker("語氣", Tone.entries.associate { it.name to it.label }, prefs.tone.name) { prefs.tone = Tone.valueOf(it) }
-        picker("參考前文則數", listOf(0, 3, 5, 8, 12).associate { "$it" to "$it 則" }, prefs.contextSize.toString()) { prefs.contextSize = it.toInt() }
+        picker("翻譯模式", Mode.entries.associate { it.name to it.label }, { prefs.mode.name }) { prefs.mode = Mode.valueOf(it) }
+        picker("語氣", Tone.entries.associate { it.name to it.label }, { prefs.tone.name }) { prefs.tone = Tone.valueOf(it) }
+        picker("參考前文則數", listOf(0, 3, 5, 8, 12).associate { "$it" to "$it 則" }, { prefs.contextSize.toString() }) { prefs.contextSize = it.toInt() }
 
         heading("3. 語言與用詞")
-        picker("畫面上的語言", Prefs.screenSources, prefs.screenSource) { prefs.screenSource = it }
-        picker("畫面翻譯成", Prefs.languages, prefs.screenTarget) { prefs.screenTarget = it }
-        picker("我輸入的文字翻譯成", Prefs.languages, prefs.inputTarget) { prefs.inputTarget = it }
+        picker("畫面上的語言", Prefs.screenSources, { prefs.screenSource }) { prefs.screenSource = it }
+        picker("畫面翻譯成", Prefs.languages, { prefs.screenTarget }) { prefs.screenTarget = it }
+        picker("我輸入的文字翻譯成", Prefs.languages, { prefs.inputTarget }) { prefs.inputTarget = it }
 
         text("固定用詞（每行一組，中文=日文）")
         val glossary = field("安全帽=ヘルメット", prefs.glossaryText, MULTILINE)
@@ -140,6 +151,7 @@ class MainActivity : Activity() {
         scope.launch { refreshModels() }
         refreshUsage()
         watchPack()
+        pickers.forEach { it() } // the floating menu may have changed them
     }
 
     override fun onPause() {
@@ -160,15 +172,40 @@ class MainActivity : Activity() {
 
     private fun refreshUsage() {
         keyStatus.text = if (prefs.apiKey.isEmpty()) "狀態：尚未設定金鑰" else "狀態：金鑰已加密保存"
+        refreshProgress()
         val usage = (application as App).usage
         fun show(name: String, t: Usage.Total, cap: Double) =
             "$name：${t.calls} 次，${t.tokens} Token，約 US$%.4f／上限 US$%.2f".format(t.dollars, cap)
         usageStatus.text = show("今日", usage.day(), prefs.dailyCap) + "\n" + show("本月", usage.month(), prefs.monthlyCap)
     }
 
+    /** What is left to set up, at the top of the screen. */
+    private fun refreshProgress() {
+        fun line(done: Boolean, what: String) = (if (done) "✓ " else "○ ") + what
+        val steps = listOf(serviceEnabled() to "開啟懸浮按鈕", prefs.apiKey.isNotEmpty() to "設定 Gemini 金鑰", (pack.readyFile() != null) to "下載離線模型（建議）")
+        progress.text = (if (steps.all { it.first }) "設定完成，可以到聊天 App 使用「譯」按鈕。" else "設定進度") +
+            "\n" + steps.joinToString("\n") { line(it.first, it.second) }
+    }
+
+    private fun checkKey() {
+        keyStatus.text = "狀態：正在測試金鑰…"
+        scope.launch {
+            val code = try { Gemini().check(prefs.apiKey) } catch (e: java.io.IOException) { 0 }
+            keyStatus.text = when (code) {
+                200 -> "狀態：金鑰已加密保存，測試成功"
+                0 -> "狀態：金鑰已保存，但目前無法連線，請稍後再測試"
+                400, 401, 403 -> "狀態：金鑰無效或沒有權限，請重新貼上"
+                429 -> "狀態：金鑰有效，但額度已用完"
+                else -> "狀態：Gemini 暫時無法使用（代碼 $code）"
+            }
+        }
+    }
+
     private fun packAction() {
-        if (pack.state() == ModelPack.Missing) pack.start() else pack.delete()
+        val state = pack.state()
+        val problem = if (state == ModelPack.Missing || state is ModelPack.Failed) pack.start() else { pack.delete(); null }
         watchPack()
+        if (problem != null) toast(problem)
     }
 
     /** Follows the download while the screen is open and checks the file when it arrives. */
@@ -179,14 +216,15 @@ class MainActivity : Activity() {
                 val state = pack.state()
                 packButton.isEnabled = state != ModelPack.Unverified
                 packButton.text = when (state) {
-                    ModelPack.Missing -> "下載離線模型"
+                    ModelPack.Missing, is ModelPack.Failed -> "下載離線模型"
                     is ModelPack.Downloading -> "取消下載"
                     else -> "刪除離線模型"
                 }
                 when (state) {
-                    ModelPack.Missing -> { packStatus.text = "狀態：尚未下載"; return@launch }
-                    ModelPack.Ready -> { packStatus.text = "狀態：已核對，可以使用"; return@launch }
-                    is ModelPack.Downloading -> packStatus.text = "下載中：${state.percent}%（等待 Wi-Fi 時會暫停）"
+                    ModelPack.Missing -> { packStatus.text = "狀態：尚未下載"; refreshProgress(); return@launch }
+                    ModelPack.Ready -> { packStatus.text = "狀態：已核對，可以使用"; refreshProgress(); return@launch }
+                    is ModelPack.Failed -> { packStatus.text = "下載失敗：${state.reason}"; return@launch }
+                    is ModelPack.Downloading -> packStatus.text = "下載中：${state.percent}%" + if (state.waiting) "（已暫停，等待 Wi-Fi）" else ""
                     ModelPack.Unverified -> {
                         packStatus.text = "正在核對檔案…"
                         val ok = withContext(NonCancellable) { pack.verify() }
@@ -258,16 +296,18 @@ class MainActivity : Activity() {
         column.addView(this)
     }
 
-    private fun picker(label: String, options: Map<String, String>, current: String, save: (String) -> Unit) {
+    private fun picker(label: String, options: Map<String, String>, current: () -> String, save: (String) -> Unit) {
         text(label)
         val codes = options.keys.toList()
         column.addView(Spinner(this).apply {
             contentDescription = label
             adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, options.values.toList())
-            setSelection(codes.indexOf(current).coerceAtLeast(0))
+            val show = { setSelection(codes.indexOf(current()).coerceAtLeast(0)) }
+            show()
+            pickers += show
             onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(p: AdapterView<*>?, v: View?, i: Int, id: Long) {
-                    save(codes[i])
+                    if (codes[i] != current()) save(codes[i])
                     if (::modelStatus.isInitialized) scope.launch { refreshModels() }
                 }
                 override fun onNothingSelected(p: AdapterView<*>?) = Unit

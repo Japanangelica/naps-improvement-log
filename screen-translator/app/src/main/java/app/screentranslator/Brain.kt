@@ -1,6 +1,7 @@
 package app.screentranslator
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import java.io.IOException
 
 /** Chooses cache, offline model or Gemini for each message, and keeps the chats apart. */
@@ -11,16 +12,21 @@ class Brain(
     private val offline: suspend (text: String, from: String, to: String, terms: Map<String, String>) -> Outcome?,
     private val detect: suspend (text: String, japanesePage: Boolean) -> String,
     private val gemini: Gemini = Gemini(),
+    private val now: () -> Long = System::currentTimeMillis,
 ) {
     private val chats = object : LinkedHashMap<String, List<Message>>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<Message>>?) = size > 20
     }
 
     private companion object {
+        const val MAX_WAIT = 12_000L
         const val AS_SOURCE = "exactly as polite and as direct as each source message; add no apology, courtesy or softening it does not contain"
     }
 
     private class Job(val index: Int, val from: String, val key: String, val plan: Router.Plan)
+
+    /** Until when the better model is skipped because it was just too busy to answer. */
+    private var proRests = 0L
 
     /** Something the user should know about the last run, such as a reached limit. */
     var notice: String? = null
@@ -69,6 +75,7 @@ class Brain(
         val failed = ArrayList<Job>()
         for ((tier, jobs) in online.groupBy { it.plan.tier }) failed += askGemini(log, jobs, tier, target, toneText, glossary, done)
 
+        var usedInstead = false
         val upgrade = ArrayList<Job>()
         for (job in pending - online.toSet() + failed) {
             val text = log[job.index].text
@@ -80,12 +87,14 @@ class Brain(
             when {
                 bad && mayUpgrade -> upgrade += job
                 result != null -> {
+                    usedInstead = usedInstead || job.plan.tier != Tier.OFFLINE
                     val outcome = checked(text, result)
                     // A stand-in for Gemini is not cached, so the next try can do better.
                     if (job.plan.tier == Tier.OFFLINE && !bad) cache.put(mapOf(job.key to outcome))
                     done(job.index, outcome)
                 }
-                else -> notice = notice ?: "尚未下載離線翻譯模型"
+                Router.isSensitive(text) -> notice = "內容含驗證碼、密碼或卡號，不會傳送到網路。離線模型尚未下載，因此未翻譯"
+                else -> notice = (notice?.substringBefore("。")?.plus("。") ?: "") + "離線模型尚未下載，因此未翻譯"
             }
         }
         if (upgrade.isNotEmpty()) {
@@ -94,13 +103,28 @@ class Brain(
                 offline(text, job.from, target, TextRules.termsFor(text, job.from, target, glossary))?.let { done(job.index, checked(text, it)) }
             }
         }
+        if (usedInstead && notice != null) notice += "。已改用離線翻譯"
         if (notice == null && usage.nearCap()) notice = "Gemini 用量已達上限的 80%"
     }
 
     private fun blocked(): String? = when {
-        prefs.apiKey.isEmpty() -> "尚未設定 Gemini 金鑰，已使用離線翻譯"
-        usage.overCap() -> "已達 Gemini 用量上限，改用離線翻譯"
+        prefs.apiKey.isEmpty() -> "尚未設定 Gemini 金鑰"
+        usage.overCap() -> "已達 Gemini 用量上限"
         else -> null
+    }
+
+    /** Tries once more after a short per-minute limit or a passing fault. The light model normally answers in two seconds, so a stalled call is worth repeating. */
+    private suspend fun <T> patiently(call: suspend () -> T): T = try {
+        call()
+    } catch (e: IOException) {
+        val wait = when {
+            e is Gemini.Failure && e.code == 429 && e.retryAfter in 1..MAX_WAIT -> e.retryAfter + 300
+            e is Gemini.Failure && e.code >= 500 -> 1_000L
+            e is java.net.SocketTimeoutException || (e is java.net.SocketException && e !is java.net.ConnectException) -> 300L
+            else -> throw e
+        }
+        delay(wait)
+        call()
     }
 
     /** All jobs in one request. Returns those that still need a translation. */
@@ -123,24 +147,26 @@ class Brain(
         suspend fun call(model: Gemini.Model, review: String = ""): Gemini.Reply =
             gemini.translate(prefs.apiKey, model, lines, target, toneText, terms, review).also { usage.add(it.tokens, it.dollars) }
 
-        var model = if (tier == Tier.PRO) Gemini.PRO else Gemini.LITE
+        var model = if (tier == Tier.PRO && now() >= proRests) Gemini.PRO else Gemini.LITE
         val reply = try {
             try {
-                call(model)
+                if (model === Gemini.PRO) call(model) else patiently { call(model) }
             } catch (e: IOException) {
                 // The better model is often busy; the light one is nearly as good and rarely is.
                 val busy = e !is Gemini.Failure || e.code == 429 || e.code >= 500
-                if (tier != Tier.PRO || !busy) throw e
+                if (model !== Gemini.PRO || !busy) throw e
+                proRests = now() + maxOf(5 * 60_000L, (e as? Gemini.Failure)?.retryAfter ?: 0)
                 model = Gemini.LITE
-                call(model)
+                patiently { call(model) }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             notice = when ((e as? Gemini.Failure)?.code) {
-                400, 401, 403 -> "Gemini 金鑰無效或沒有權限，已使用離線翻譯"
-                429 -> "Gemini 忙線或額度不足，已使用離線翻譯"
-                else -> "無法連線到 Gemini，已使用離線翻譯"
+                400, 401, 403 -> "Gemini 金鑰無效或沒有權限"
+                429 -> if (e.quota) "Gemini 的使用次數已達方案上限" else "Gemini 忙線"
+                null -> if (e is java.net.SocketTimeoutException) "Gemini 回應逾時" else "無法連線到 Gemini"
+                else -> "Gemini 暫時無法使用（代碼 ${(e as Gemini.Failure).code}）"
             }
             return jobs
         }
