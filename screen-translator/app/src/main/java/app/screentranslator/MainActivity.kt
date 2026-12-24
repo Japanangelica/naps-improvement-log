@@ -35,6 +35,7 @@ class MainActivity : Activity() {
     private lateinit var prefs: Prefs
     private lateinit var column: LinearLayout
     private lateinit var progress: TextView
+    private lateinit var autoStatus: TextView
     private lateinit var serviceStatus: TextView
     private lateinit var modelStatus: TextView
     private lateinit var download: Button
@@ -135,6 +136,8 @@ class MainActivity : Activity() {
 
         heading("5. 隱私")
         text("簡單句子在手機上翻譯；困難句子與少量前文會傳送至 Gemini。密碼、驗證碼及卡號不會傳送。譯文加密保存 24 小時，聊天內容不會存檔。")
+        autoStatus = text("")
+        button("全部關閉自動翻譯") { prefs.autoApps = emptySet(); refreshAuto() }
         button("清除翻譯紀錄") {
             (application as App).run { brain?.forget() ?: cache.clear() }
             toast("已清除")
@@ -173,6 +176,7 @@ class MainActivity : Activity() {
     private fun refreshUsage() {
         keyStatus.text = if (prefs.apiKey.isEmpty()) "狀態：尚未設定金鑰" else "狀態：金鑰已加密保存"
         refreshProgress()
+        refreshAuto()
         val usage = (application as App).usage
         fun show(name: String, t: Usage.Total, cap: Double) =
             "$name：${t.calls} 次，${t.tokens} Token，約 US$%.4f／上限 US$%.2f".format(t.dollars, cap)
@@ -185,6 +189,12 @@ class MainActivity : Activity() {
         val steps = listOf(serviceEnabled() to "開啟懸浮按鈕", prefs.apiKey.isNotEmpty() to "設定 Gemini 金鑰", (pack.readyFile() != null) to "下載離線模型（建議）")
         progress.text = (if (steps.all { it.first }) "設定完成，可以到聊天 App 使用「譯」按鈕。" else "設定進度") +
             "\n" + steps.joinToString("\n") { line(it.first, it.second) }
+    }
+
+    private fun refreshAuto() {
+        val apps = prefs.autoApps.size
+        autoStatus.text = if (apps == 0) "自動翻譯：關閉。可在聊天 App 中，從「譯」選單逐一開啟。"
+        else "自動翻譯：已在 $apps 個 App 開啟。只讀取這些 App 的畫面，新的外文訊息可能傳送至 Gemini。"
     }
 
     private fun checkKey() {

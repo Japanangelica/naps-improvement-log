@@ -77,6 +77,16 @@ data class Message(val text: String, val mine: Boolean?, val who: String? = null
 object ChatLog {
     private const val LIMIT = 80
 
+    /**
+     * The messages at the end of the chat that the user has not answered yet, as positions in [log].
+     * Empty while the user reads older messages, so that scrolling translates nothing.
+     */
+    fun unanswered(log: List<Message>, start: Int, visible: Int, max: Int = 5): List<Int> {
+        if (start + visible != log.size) return emptyList()
+        return (log.lastIndex downTo start).takeWhile { log[it].mine != true }.take(max).reversed()
+            .filter { TextRules.isTranslatable(log[it].text) }
+    }
+
     /** Joins what is on screen to what was seen before by finding where the two overlap. */
     fun merge(log: List<Message>, visible: List<Message>): List<Message> {
         if (log.isEmpty() || visible.isEmpty()) return visible.ifEmpty { log }

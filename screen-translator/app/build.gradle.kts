@@ -10,8 +10,8 @@ android {
         applicationId = "app.screentranslator"
         minSdk = 30 // AccessibilityService.takeScreenshot
         targetSdk = 35
-        versionCode = 5
-        versionName = "2.7"
+        versionCode = 6
+        versionName = "2.9"
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild.cmake {
             arguments += listOf(
@@ -22,6 +22,8 @@ android {
             )
         }
     }
+    // Installed as is, so it must not be open to debuggers; the key stays the same so updates install.
+    buildTypes { debug { isDebuggable = false } }
     ndkVersion = "28.2.13676358"
     externalNativeBuild.cmake {
         path = file("src/main/cpp/CMakeLists.txt")

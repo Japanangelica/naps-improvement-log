@@ -25,6 +25,7 @@ class Prefs(context: Context) {
     private var contextText by Entry("context", "5")
     private var dailyText by Entry("dailyCap", "0.10")
     private var monthlyText by Entry("monthlyCap", "2.00")
+    private var autoText by Entry("autoApps", "")
     private var sealedKey by Entry("apiKey", "")
 
     var mode: Mode
@@ -36,6 +37,10 @@ class Prefs(context: Context) {
     var contextSize: Int
         get() = contextText.toIntOrNull()?.coerceIn(0, 20) ?: 5
         set(v) { contextText = v.toString() }
+    /** Packages the user turned automatic translation on for. Empty unless they did. */
+    var autoApps: Set<String>
+        get() = autoText.lines().filter { it.isNotEmpty() }.toSet()
+        set(v) { autoText = v.sorted().joinToString("\n") }
     /** US dollars. */
     var dailyCap: Double
         get() = dailyText.toDoubleOrNull() ?: 0.0

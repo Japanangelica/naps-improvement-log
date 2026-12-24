@@ -62,6 +62,15 @@ class SmokeTest {
         assertEquals(Mode.PRECISE, prefs.mode)
     }
 
+    @Test fun automaticTranslationIsOffUntilChosen() {
+        val prefs = Prefs(RuntimeEnvironment.getApplication())
+        assertTrue(prefs.autoApps.isEmpty())
+        prefs.autoApps = setOf("b.app", "a.app")
+        assertEquals(setOf("a.app", "b.app"), Prefs(RuntimeEnvironment.getApplication()).autoApps)
+        prefs.autoApps = emptySet()
+        assertTrue(prefs.autoApps.isEmpty())
+    }
+
     @Test fun convertsToTraditional() {
         val t = Engine.traditionalConverter()!!
         fun convert(s: String) = TextRules.polish("", t.transliterate(s), "ja", "zh", emptyMap())

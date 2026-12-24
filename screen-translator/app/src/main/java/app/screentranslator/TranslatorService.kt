@@ -67,6 +67,11 @@ class TranslatorService : AccessibilityService() {
     private var messageTimer: Job? = null
     private var job: Job? = null
     private var replaced: Replaced? = null
+    private var settling: Job? = null
+    private var news: View? = null
+    private var newsJob: Job? = null
+    private var lastNews = ""
+    private var lastNotice: String? = null
 
     /** Nothing of ours, above all no translated chat, belongs on the lock screen. */
     private val lockWatch = object : BroadcastReceiver() {
@@ -75,6 +80,7 @@ class TranslatorService : AccessibilityService() {
                 closeMenu()
                 closeResult()
                 closeMessage()
+                closeNews()
             }
             val locked = intent.action != Intent.ACTION_USER_PRESENT &&
                 (intent.action == Intent.ACTION_SCREEN_OFF || getSystemService(KeyguardManager::class.java).isKeyguardLocked)
@@ -90,6 +96,7 @@ class TranslatorService : AccessibilityService() {
         val app = applicationContext as App
         brain = Brain(prefs, app.usage, app.cache, offline = ::translateOffline, detect = engine::detect)
         app.brain = brain
+        listen()
         addBubble()
         registerReceiver(lockWatch, IntentFilter(Intent.ACTION_SCREEN_OFF).apply {
             addAction(Intent.ACTION_SCREEN_ON)
@@ -104,7 +111,33 @@ class TranslatorService : AccessibilityService() {
         }
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit // acts only on a tap
+    /** Hears only from apps with automatic translation on; everything else happens on a tap. */
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val app = event?.packageName?.toString() ?: return
+        if (!::scope.isInitialized || app !in prefs.autoApps) return
+        settling?.cancel()
+        settling = scope.launch {
+            delay(1_200) // until scrolling and animations end
+            translateNew(app)
+        }
+    }
+
+    private fun listen() {
+        val apps = prefs.autoApps
+        serviceInfo = (serviceInfo ?: return).apply {
+            eventTypes = if (apps.isEmpty()) AccessibilityEvent.TYPE_VIEW_FOCUSED
+            else AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+            packageNames = if (apps.isEmpty()) arrayOf(packageName) else apps.toTypedArray()
+            notificationTimeout = 300
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // Another app needs the memory; the model loads again when it is next used.
+        if (level in TRIM_MEMORY_RUNNING_LOW..TRIM_MEMORY_RUNNING_CRITICAL && ::scope.isInitialized) scope.launch { local.unloadIfIdle(10_000) }
+    }
+
     override fun onInterrupt() = Unit
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -124,6 +157,7 @@ class TranslatorService : AccessibilityService() {
             closeMenu()
             closeResult()
             closeMessage()
+            closeNews()
             windows.removeView(bubble)
             engine.close()
         }
@@ -165,7 +199,86 @@ class TranslatorService : AccessibilityService() {
 
     private fun messages(blocks: List<Block>) = blocks.map { Message(it.text, ScreenReader.isMine(it.bounds, screenBounds()), it.who) }
 
+    /** Automatic translation: what the other person wrote since the user's last message, in a panel at the top. */
+    private fun translateNew(app: String) {
+        if (job?.isActive == true || shown != null || menu != null || detail != null) return
+        if (getSystemService(KeyguardManager::class.java).isKeyguardLocked || rootInActiveWindow?.packageName != app) return
+        val screen = readScreen()
+        val chat = screen.chat ?: return
+        val visible = messages(screen.blocks).ifEmpty { return }
+        val log = brain.remember(chat, visible)
+        val start = try { startOf(log, visible) } catch (e: UserError) { return }
+        val wanted = ChatLog.unanswered(log, start, visible.size)
+        val key = chat + wanted.joinToString("\u0000") { log[it].text }
+        if (key == lastNews) return
+        lastNews = key
+        closeNews()
+        if (wanted.isEmpty()) return
+        job = scope.launch {
+            val found = sortedMapOf<Int, Outcome>()
+            try {
+                brain.translate(log, wanted, prefs.screenTarget, reading = true, chat = chat) { i, o -> found[i] = o }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastNews = "" // nobody asked, so nobody is told; the next change tries again
+            }
+            // Say once that a limit was reached, not after every message.
+            brain.notice?.takeIf { it != lastNotice }?.let { toast(it, long = true) }
+            lastNotice = brain.notice
+            if (found.isNotEmpty() && rootInActiveWindow?.packageName == app) showNews(app, found.map { (i, o) -> log[i].who to o })
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun showNews(app: String, items: List<Pair<String?, Outcome>>) {
+        closeNews()
+        val view = TextView(this).apply {
+            text = items.joinToString("\n") { (who, o) -> (who?.let { "$it：" } ?: "・") + o.text + if (o.note.isEmpty()) "" else "（${o.note}）" }
+            textSize = 16f
+            maxLines = 8
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setTextColor(Color.WHITE)
+            background = rounded(0xF2202124.toInt(), 12)
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            contentDescription = "自動翻譯：$text。點一下關閉"
+            setOnClickListener { closeNews() }
+        }
+        val p = params((screenBounds().width() * 0.94).toInt(), LayoutParams.WRAP_CONTENT).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = dp(96) // below the chat's title
+        }
+        windows.addView(view, p)
+        news = view
+        newsJob = scope.launch {
+            repeat(30) {
+                delay(1_000)
+                val now = rootInActiveWindow?.packageName
+                if (now != null && now != app) return@launch closeNews()
+            }
+            closeNews()
+        }
+    }
+
+    private fun closeNews() {
+        news?.let(windows::removeView)
+        news = null
+        newsJob?.cancel()
+        newsJob = null
+    }
+
+    private fun toggleAuto(app: String) {
+        val on = app !in prefs.autoApps
+        prefs.autoApps = if (on) prefs.autoApps + app else prefs.autoApps - app
+        listen()
+        lastNews = ""
+        closeNews()
+        toast(if (on) "已為此 App 開啟自動翻譯，新訊息會顯示在畫面上方" else "已關閉此 App 的自動翻譯", long = true)
+        if (on) translateNew(app)
+    }
+
     private fun translateScreen() = run {
+        closeNews()
         bubble.visibility = View.INVISIBLE
         closeMessage()
         val screen: Screen
@@ -449,8 +562,12 @@ class TranslatorService : AccessibilityService() {
         item("語氣：${prefs.tone.label}") { prefs.tone = next(Tone.entries, prefs.tone); openMenu() }
         item("模式：${prefs.mode.label}") { prefs.mode = next(Mode.entries, prefs.mode); openMenu() }
 
+        rootInActiveWindow?.packageName?.toString()?.takeIf { it != packageName }?.let { app ->
+            item("自動翻譯此 App：${if (app in prefs.autoApps) "開" else "關"}") { toggleAuto(app) }
+        }
+
         val width = dp(250)
-        val height = dp(8 * 48 + 12)
+        val height = dp(list.childCount * 48 + 12)
         val screen = windows.currentWindowMetrics.bounds
         val p = params(width, LayoutParams.WRAP_CONTENT, LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH)
         val left = bubblePosition.x - width - dp(8)

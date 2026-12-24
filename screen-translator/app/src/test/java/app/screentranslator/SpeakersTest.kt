@@ -34,4 +34,13 @@ class SpeakersTest {
         assertEquals("安全帽團購", TextRules.chatTitle("安全帽團購（13）"))
         assertEquals("田中商事(株)", TextRules.chatTitle("田中商事(株)"))
     }
+
+    @Test fun automaticTranslationTakesOnlyWhatIsNewAtTheEnd() {
+        fun m(t: String, mine: Boolean?) = Message(t, mine)
+        val log = listOf(m("古い話です", false), m("好", true), m("届きました", false), m("👍", false), m("いつですか", null))
+        assertEquals(listOf(2, 4), ChatLog.unanswered(log, 0, 5))
+        assertEquals(emptyList<Int>(), ChatLog.unanswered(log, 0, 3)) // scrolled up
+        assertEquals(emptyList<Int>(), ChatLog.unanswered(log + m("明天", true), 1, 5)) // answered
+        assertEquals(5, ChatLog.unanswered(List(9) { m("メッセージ$it", false) }, 0, 9).size)
+    }
 }
