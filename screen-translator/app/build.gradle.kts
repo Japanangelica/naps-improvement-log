@@ -10,10 +10,24 @@ android {
         applicationId = "app.screentranslator"
         minSdk = 30 // AccessibilityService.takeScreenshot
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        versionCode = 2
+        versionName = "2.0"
+        ndk { abiFilters += "arm64-v8a" }
+        externalNativeBuild.cmake {
+            arguments += listOf(
+                "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=ON", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
+                // One CPU library per arm64 generation; the fastest one the phone supports is loaded.
+                "-DGGML_NATIVE=OFF", "-DGGML_BACKEND_DL=ON", "-DGGML_CPU_ALL_VARIANTS=ON", "-DGGML_LLAMAFILE=OFF", "-DGGML_OPENMP=OFF",
+                "-DLLAMA_BUILD_COMMON=OFF", "-DLLAMA_BUILD_TESTS=OFF", "-DLLAMA_BUILD_TOOLS=OFF", "-DLLAMA_BUILD_EXAMPLES=OFF", "-DLLAMA_BUILD_SERVER=OFF",
+            )
+        }
     }
+    ndkVersion = "28.2.13676358"
+    externalNativeBuild.cmake {
+        path = file("src/main/cpp/CMakeLists.txt")
+        version = "3.31.6"
+    }
+    packaging { jniLibs.useLegacyPackaging = true } // CPU libraries are found by scanning a folder
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

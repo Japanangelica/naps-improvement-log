@@ -1,0 +1,71 @@
+package app.screentranslator
+
+import android.graphics.Rect
+import android.view.accessibility.AccessibilityNodeInfo
+
+class Screen(val chat: String?, val blocks: List<Block>)
+
+/** Reads messages from the app's own text, which is exact, unlike text recognition. */
+object ScreenReader {
+    private const val MAX_NODES = 1500
+
+    fun read(root: AccessibilityNodeInfo?, screen: Rect, lineHeight: Int): Screen {
+        if (root == null) return Screen(null, emptyList())
+        val list = largestScrollable(root, screen)
+        val listBounds = list?.let { Rect().also(it::getBoundsInScreen) }
+        val blocks = texts(list ?: return Screen(null, emptyList()), screen).filterNot { TextRules.isChrome(it.text) }
+            .map { Block(it.text, it.bounds, minOf(it.bounds.height(), lineHeight)) }
+        val title = texts(root, screen)
+            .filter { it.bounds.bottom <= listBounds!!.top + lineHeight / 2 && it.text.any(Char::isLetterOrDigit) }
+            .maxByOrNull { it.bounds.height() }?.text
+        return Screen(title?.let { "${root.packageName}/$it" }, blocks)
+    }
+
+    fun isMine(bounds: Rect, screen: Rect): Boolean? {
+        val left = bounds.left - screen.left
+        val right = screen.right - bounds.right
+        return if (kotlin.math.abs(left - right) < screen.width() / 12) null else left > right
+    }
+
+    private class Item(val text: String, val bounds: Rect)
+
+    private fun texts(root: AccessibilityNodeInfo, screen: Rect): List<Item> {
+        val found = ArrayList<Item>()
+        walk(root) { node ->
+            val text = node.text?.toString()?.trim().orEmpty()
+            if (text.isNotEmpty() && node.isVisibleToUser && !node.isEditable && !node.isPassword) {
+                val b = Rect().also(node::getBoundsInScreen)
+                if (b.intersect(screen) && b.height() > 4) found += Item(text, b)
+            }
+        }
+        // A container may repeat the text of its child.
+        return found.filterIndexed { i, a -> found.drop(i + 1).none { it.text == a.text && a.bounds.contains(it.bounds) } }
+            .sortedWith(compareBy({ it.bounds.top }, { it.bounds.left }))
+    }
+
+    private fun largestScrollable(root: AccessibilityNodeInfo, screen: Rect): AccessibilityNodeInfo? {
+        var best: AccessibilityNodeInfo? = null
+        var area = screen.width() * screen.height() / 5
+        walk(root) { node ->
+            if (node.isScrollable && node.isVisibleToUser && !node.isEditable) {
+                val b = Rect().also(node::getBoundsInScreen)
+                if (b.intersect(screen) && b.width() * b.height() >= area) {
+                    // On a tie the inner one wins: pagers wrap the real list.
+                    best = node
+                    area = b.width() * b.height()
+                }
+            }
+        }
+        return best
+    }
+
+    private fun walk(root: AccessibilityNodeInfo, visit: (AccessibilityNodeInfo) -> Unit) {
+        val stack = ArrayDeque(listOf(root))
+        var count = 0
+        while (stack.isNotEmpty() && count++ < MAX_NODES) {
+            val node = stack.removeLast()
+            visit(node)
+            for (i in node.childCount - 1 downTo 0) node.getChild(i)?.let(stack::addLast)
+        }
+    }
+}

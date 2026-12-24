@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.text.InputType
 import android.view.View
 import android.view.Window
 import android.view.WindowInsets
@@ -17,10 +18,15 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
+import android.widget.Toast
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : Activity() {
     private val scope = MainScope()
@@ -29,6 +35,12 @@ class MainActivity : Activity() {
     private lateinit var serviceStatus: TextView
     private lateinit var modelStatus: TextView
     private lateinit var download: Button
+    private lateinit var keyStatus: TextView
+    private lateinit var usageStatus: TextView
+    private lateinit var packStatus: TextView
+    private lateinit var packButton: Button
+    private val pack by lazy { ModelPack(this) }
+    private var packWatch: Job? = null
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -56,24 +68,76 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         }
 
-        heading("2. 選擇語言")
+        heading("2. Gemini")
+        text("困難的句子由 Gemini 翻譯。處理商務對話時，請使用已啟用帳單的付費專案；免費額度的內容可能被 Google 用於改善產品。")
+        keyStatus = text("")
+        val key = field("貼上 API 金鑰", "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        button("儲存金鑰") {
+            if (key.text.isNotBlank()) prefs.apiKey = key.text.toString()
+            key.text.clear()
+            refreshUsage()
+        }
+        button("移除金鑰") { prefs.apiKey = ""; refreshUsage() }
+        usageStatus = text("")
+        text("每日上限（美元）")
+        val daily = field("0.10", prefs.dailyCap.toString(), DECIMAL)
+        text("每月上限（美元）")
+        val monthly = field("2.00", prefs.monthlyCap.toString(), DECIMAL)
+        button("儲存上限") {
+            daily.text.toString().toDoubleOrNull()?.let { prefs.dailyCap = it }
+            monthly.text.toString().toDoubleOrNull()?.let { prefs.monthlyCap = it }
+            refreshUsage()
+        }
+        picker("翻譯模式", Mode.entries.associate { it.name to it.label }, prefs.mode.name) { prefs.mode = Mode.valueOf(it) }
+        picker("語氣", Tone.entries.associate { it.name to it.label }, prefs.tone.name) { prefs.tone = Tone.valueOf(it) }
+        picker("參考前文則數", listOf(0, 3, 5, 8, 12).associate { "$it" to "$it 則" }, prefs.contextSize.toString()) { prefs.contextSize = it.toInt() }
+
+        heading("3. 語言與用詞")
         picker("畫面上的語言", Prefs.screenSources, prefs.screenSource) { prefs.screenSource = it }
         picker("畫面翻譯成", Prefs.languages, prefs.screenTarget) { prefs.screenTarget = it }
         picker("我輸入的文字翻譯成", Prefs.languages, prefs.inputTarget) { prefs.inputTarget = it }
 
-        heading("3. 下載語言模型")
-        modelStatus = text("")
-        download = button("下載所選語言（建議使用 Wi-Fi）") { downloadModels() }
+        text("固定用詞（每行一組，中文=日文）")
+        val glossary = field("安全帽=ヘルメット", prefs.glossaryText, MULTILINE)
+        text("自訂語氣指令（語氣選「自訂指令」時使用）")
+        val custom = field("例如：像熟客聊天，但保持禮貌", prefs.customTone, MULTILINE)
+        button("儲存用詞與指令") {
+            prefs.glossaryText = glossary.text.toString()
+            prefs.customTone = custom.text.toString()
+            toast("已儲存")
+        }
 
-        heading("4. 試用")
+        heading("4. 離線翻譯")
+        text("騰訊 HY-MT 模型（約 1.1 GB，僅使用 Wi-Fi 下載）。支援中、日、英、菲，下載後會核對檔案。授權範圍不含歐盟、英國及韓國。")
+        packStatus = text("")
+        packButton = button("") { packAction() }
+        text("基本語言包：未下載上述模型時使用，也支援其他語言。")
+        modelStatus = text("")
+        download = button("下載基本語言包") { downloadModels() }
+
+        heading("5. 隱私")
+        text("簡單句子在手機上翻譯；困難句子與少量前文會傳送至 Gemini。密碼、驗證碼及卡號不會傳送。譯文加密保存 24 小時，聊天內容不會存檔。")
+        button("清除翻譯紀錄") {
+            (application as App).run { brain?.forget() ?: cache.clear() }
+            toast("已清除")
+        }
+
+        heading("6. 試用")
         text("在下方輸入中文，按懸浮的「譯」→「翻譯輸入框」。")
-        column.addView(EditText(this).apply { hint = "例如：請問這頂安全帽什麼時候到貨？" })
+        field("例如：請問這頂安全帽什麼時候到貨？", "", MULTILINE)
     }
 
     override fun onResume() {
         super.onResume()
         serviceStatus.text = if (serviceEnabled()) "狀態：已開啟" else "狀態：尚未開啟"
         scope.launch { refreshModels() }
+        refreshUsage()
+        watchPack()
+    }
+
+    override fun onPause() {
+        packWatch?.cancel()
+        super.onPause()
     }
 
     override fun onDestroy() {
@@ -87,12 +151,66 @@ class MainActivity : Activity() {
         return enabled.split(':').any { ComponentName.unflattenFromString(it) == me }
     }
 
+    private fun refreshUsage() {
+        keyStatus.text = if (prefs.apiKey.isEmpty()) "狀態：尚未設定金鑰" else "狀態：金鑰已加密保存"
+        val usage = (application as App).usage
+        fun show(name: String, t: Usage.Total, cap: Double) =
+            "$name：${t.calls} 次，${t.tokens} Token，約 US$%.4f／上限 US$%.2f".format(t.dollars, cap)
+        usageStatus.text = show("今日", usage.day(), prefs.dailyCap) + "\n" + show("本月", usage.month(), prefs.monthlyCap)
+    }
+
+    private fun packAction() {
+        if (pack.state() == ModelPack.Missing) pack.start() else pack.delete()
+        watchPack()
+    }
+
+    /** Follows the download while the screen is open and checks the file when it arrives. */
+    private fun watchPack() {
+        packWatch?.cancel()
+        packWatch = scope.launch {
+            while (true) {
+                val state = pack.state()
+                packButton.isEnabled = state != ModelPack.Unverified
+                packButton.text = when (state) {
+                    ModelPack.Missing -> "下載離線模型"
+                    is ModelPack.Downloading -> "取消下載"
+                    else -> "刪除離線模型"
+                }
+                when (state) {
+                    ModelPack.Missing -> { packStatus.text = "狀態：尚未下載"; return@launch }
+                    ModelPack.Ready -> { packStatus.text = "狀態：已核對，可以使用"; return@launch }
+                    is ModelPack.Downloading -> packStatus.text = "下載中：${state.percent}%（等待 Wi-Fi 時會暫停）"
+                    ModelPack.Unverified -> {
+                        packStatus.text = "正在核對檔案…"
+                        val ok = withContext(NonCancellable) { pack.verify() }
+                        if (!ok) {
+                            packStatus.text = "檔案核對不符或空間不足，已刪除，請重新下載"
+                            packButton.text = "下載離線模型"
+                            packButton.isEnabled = true
+                            return@launch
+                        }
+                    }
+                }
+                delay(1000)
+            }
+        }
+    }
+
+    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+
+    private fun field(hintText: String, value: String, type: Int) = EditText(this).apply {
+        hint = hintText
+        inputType = type
+        setText(value)
+        column.addView(this)
+    }
+
     private fun wanted() = (setOf("en", "ja", "zh", "tl", prefs.screenSource, prefs.screenTarget, prefs.inputTarget) - "auto")
 
     private suspend fun refreshModels() {
         val have = runCatching { Engine.downloadedModels() }.getOrDefault(emptySet())
         val missing = wanted() - have
-        modelStatus.text = if (missing.isEmpty()) "狀態：已就緒，可離線翻譯"
+        modelStatus.text = if (missing.isEmpty()) "狀態：已就緒"
         else "尚未下載：" + missing.joinToString("、") { Prefs.languages[it] ?: it }
     }
 
@@ -148,5 +266,10 @@ class MainActivity : Activity() {
                 override fun onNothingSelected(p: AdapterView<*>?) = Unit
             }
         })
+    }
+
+    private companion object {
+        const val DECIMAL = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        const val MULTILINE = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
     }
 }

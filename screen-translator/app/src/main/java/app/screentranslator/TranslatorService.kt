@@ -8,6 +8,7 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Display
@@ -20,6 +21,7 @@ import android.view.WindowManager.LayoutParams
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import kotlinx.coroutines.CancellationException
@@ -37,15 +39,22 @@ import kotlin.math.abs
 class TranslatorService : AccessibilityService() {
     private class UserError(message: String) : Exception(message)
     private class Replaced(val node: AccessibilityNodeInfo, val before: String, val after: String)
+    private class Shown(val view: ResultView, val blocks: List<Block>, val log: List<Message>, val offset: List<Int>) {
+        val outcomes = HashMap<Int, Outcome>()
+    }
 
     private lateinit var windows: WindowManager
     private lateinit var prefs: Prefs
     private lateinit var engine: Engine
     private lateinit var scope: CoroutineScope
+    private val local by lazy { LocalModel(applicationInfo.nativeLibraryDir) }
+    private val pack by lazy { ModelPack(this) }
     private lateinit var bubble: TextView
     private lateinit var bubblePosition: LayoutParams
     private var menu: View? = null
-    private var result: View? = null
+    private lateinit var brain: Brain
+    private var shown: Shown? = null
+    private var detail: View? = null
     private var job: Job? = null
     private var replaced: Replaced? = null
 
@@ -54,7 +63,16 @@ class TranslatorService : AccessibilityService() {
         prefs = Prefs(this)
         engine = Engine()
         scope = MainScope()
+        val app = applicationContext as App
+        brain = Brain(prefs, app.usage, app.cache, offline = ::translateOffline, detect = engine::detect)
+        app.brain = brain
         addBubble()
+        scope.launch {
+            while (true) {
+                delay(60_000)
+                local.unloadIfIdle(5 * 60_000)
+            }
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit // acts only on a tap
@@ -71,6 +89,7 @@ class TranslatorService : AccessibilityService() {
     override fun onDestroy() {
         if (::bubble.isInitialized) {
             scope.cancel()
+            (applicationContext as App).brain = null
             closeMenu()
             closeResult()
             windows.removeView(bubble)
@@ -81,39 +100,112 @@ class TranslatorService : AccessibilityService() {
 
     // --- Actions ---
 
+    /** The offline model when it is installed and knows both languages, otherwise ML Kit. */
+    private suspend fun translateOffline(text: String, from: String, to: String, terms: Map<String, String>): Outcome? {
+        val file = pack.readyFile()
+        if (file != null && LocalModel.supports(from, to)) {
+            local.translate(file, text, from, to, terms)?.takeIf { it.isNotBlank() }
+                ?.let { return Outcome(if (to == "zh") engine.traditional(it) else it, "", "離線模型") }
+        }
+        return try {
+            Outcome(engine.translate(text, from, to), "", "離線（基本）")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun screenBounds() = Rect(windows.currentWindowMetrics.bounds)
+
+    private fun readScreen() = ScreenReader.read(rootInActiveWindow, screenBounds(), dp(24))
+
+    private fun messages(blocks: List<Block>) = blocks.map { Message(it.text, ScreenReader.isMine(it.bounds, screenBounds())) }
+
     private fun translateScreen() = run {
         bubble.visibility = View.INVISIBLE
+        val screen: Screen
         val image = try {
             delay(200) // let the menu and bubble leave the screen
+            screen = readScreen()
             capture()
         } finally {
             bubble.visibility = View.VISIBLE
         }
-        val items = engine.translateScreen(image, prefs.screenSource, prefs.screenTarget)
-        if (items.isEmpty()) throw UserError("畫面上沒有需要翻譯的文字")
-        showResult(ResultView(this, image, items))
+        val source = prefs.screenSource
+        // Some apps hide their text from other apps; then it is read from the picture.
+        val exact = screen.blocks.any { TextRules.isTranslatable(it.text) }
+        val blocks = if (exact) screen.blocks else engine.read(image, source)
+        val visible = messages(blocks)
+        val log = brain.remember(if (exact) screen.chat else null, visible)
+        val start = startOf(log, visible)
+        val wanted = blocks.indices.filter { TextRules.isTranslatable(blocks[it].text) }.map { it + start }
+        if (wanted.isEmpty()) throw UserError("畫面上沒有需要翻譯的文字")
+
+        closeResult()
+        val view = ResultView(this, image, blocks, ::openDetail, ::closeResult)
+        val now = Shown(view, blocks, log, blocks.indices.map { it + start })
+        view.status("翻譯中…")
+        showResult(now)
+        brain.translate(log, wanted, prefs.screenTarget, source.takeIf { it != "auto" && it != "en" }) { i, outcome ->
+            now.outcomes[i - start] = outcome
+            view.show(i - start, outcome)
+            view.status("已翻譯 ${now.outcomes.size} 則，繼續處理中…")
+        }
+        view.status(
+            (if (now.outcomes.isEmpty()) "沒有需要翻譯的外文" else "點譯文看原文・點其他地方關閉") +
+                brain.notice?.let { "\n$it" }.orEmpty()
+        )
     }
 
-    private fun translateInput() = run {
+    /** Where the messages on screen sit inside the remembered chat. */
+    private fun startOf(log: List<Message>, visible: List<Message>): Int =
+        (log.size - visible.size downTo 0).firstOrNull { o -> visible.indices.all { log[o + it].text == visible[it].text } }
+            ?: throw UserError("畫面內容有變動，請再試一次")
+
+    private fun redo(index: Int) = run {
+        val now = shown ?: return@run
+        now.view.status("Gemini 翻譯中…")
+        brain.translate(now.log, listOf(now.offset[index]), prefs.screenTarget, force = true) { _, outcome ->
+            now.outcomes[index] = outcome
+            now.view.show(index, outcome)
+        }
+        now.view.status(brain.notice ?: "已更新")
+        if (shown === now) openDetail(index)
+    }
+
+    private fun translateInput(force: Boolean = false) = run {
         val node = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
             ?: throw UserError("請先點一下要翻譯的輸入框")
         if (node.isPassword) throw UserError("密碼欄位不會讀取或翻譯")
-        val before = if (node.isShowingHintText) "" else node.text?.toString().orEmpty()
-        if (before.isBlank()) throw UserError("輸入框還沒有文字")
+        val current = if (node.isShowingHintText) "" else node.text?.toString().orEmpty()
+        if (current.isBlank()) throw UserError("輸入框還沒有文字")
+        // Translating again starts from what the user wrote, not from the last translation.
+        val last = replaced?.takeIf { it.after == current }
+        val before = last?.before ?: current
         val target = prefs.inputTarget
         val source = engine.detect(before)
         if (source == target) throw UserError("內容已經是${Prefs.languages[target]}")
-        val after = engine.translate(before, source, target)
+
+        val screen = readScreen()
+        val log = brain.remember(screen.chat, messages(screen.blocks)) + Message(before, true)
+        var outcome: Outcome? = null
+        brain.translate(log, listOf(log.lastIndex), target, source, force) { _, o -> outcome = o }
+        val done = outcome ?: throw UserError(brain.notice ?: "翻譯失敗，原文已保留")
 
         node.refresh()
-        if (node.text?.toString() != before) throw UserError("翻譯時內容有變動，請再按一次")
-        if (setText(node, after)) {
-            replaced = Replaced(node, before, after)
+        if (node.text?.toString() != current) throw UserError("翻譯時內容有變動，請再按一次")
+        if (setText(node, done.text)) {
+            replaced = Replaced(node, before, done.text)
+            listOfNotNull(done.note.ifEmpty { null }, brain.notice).forEach { toast(it, long = true) }
         } else {
-            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("translation", after))
+            copy(done.text)
             toast("此 App 不允許直接替換，譯文已複製，請長按貼上")
         }
     }
+
+    private fun copy(text: String) =
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("translation", text))
 
     private fun undoInput() {
         val last = replaced
@@ -138,7 +230,7 @@ class TranslatorService : AccessibilityService() {
             bubble.text = "…"
             val slow = launch {
                 delay(5000)
-                toast("處理中。第一次使用需要連網下載語言模型")
+                toast("處理中，第一次使用需要較長時間載入")
             }
             try {
                 action()
@@ -147,7 +239,7 @@ class TranslatorService : AccessibilityService() {
             } catch (e: UserError) {
                 toast(e.message!!)
             } catch (e: Exception) {
-                toast("翻譯失敗，請確認網路並先下載語言模型：${e.localizedMessage}")
+                toast("翻譯失敗，原文已保留：${e.localizedMessage}")
             } finally {
                 slow.cancel()
                 bubble.text = "譯"
@@ -257,24 +349,28 @@ class TranslatorService : AccessibilityService() {
             setOnClickListener { closeMenu(); action() }
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
+        fun <T> next(all: List<T>, now: T) = all[(all.indexOf(now) + 1) % all.size]
         item("全螢幕翻譯 → ${Prefs.languages[prefs.screenTarget]}") { translateScreen() }
         item("翻譯輸入框 → ${Prefs.languages[prefs.inputTarget]}") { translateInput() }
+        item("用 Gemini 重翻輸入框") { translateInput(force = true) }
         item("還原輸入框") { undoInput() }
         item("切換輸入語言") {
-            val codes = listOf("ja", "en", "tl", "zh")
-            prefs.inputTarget = codes[(codes.indexOf(prefs.inputTarget) + 1) % codes.size]
+            prefs.inputTarget = next(listOf("ja", "en", "tl", "zh"), prefs.inputTarget)
             openMenu()
         }
+        item("語氣：${prefs.tone.label}") { prefs.tone = next(Tone.entries, prefs.tone); openMenu() }
+        item("模式：${prefs.mode.label}") { prefs.mode = next(Mode.entries, prefs.mode); openMenu() }
 
-        val width = dp(230)
-        val height = dp(4 * 48 + 12)
+        val width = dp(250)
+        val height = dp(7 * 48 + 12)
         val screen = windows.currentWindowMetrics.bounds
         val p = params(width, LayoutParams.WRAP_CONTENT)
         val left = bubblePosition.x - width - dp(8)
         p.x = if (left >= 0) left else (bubblePosition.x + bubblePosition.width + dp(8)).coerceAtMost(screen.width() - width)
         p.y = bubblePosition.y.coerceAtMost(screen.height() - height - dp(48)).coerceAtLeast(0)
-        windows.addView(list, p)
-        menu = list
+        val scroll = ScrollView(this).apply { addView(list) }
+        windows.addView(scroll, p)
+        menu = scroll
     }
 
     private fun closeMenu() {
@@ -282,22 +378,70 @@ class TranslatorService : AccessibilityService() {
         menu = null
     }
 
-    private fun showResult(view: View) {
-        closeResult()
-        view.setOnClickListener { closeResult() }
-        view.contentDescription = "翻譯結果，點一下關閉"
-        val p = params(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, LayoutParams.FLAG_LAYOUT_NO_LIMITS)
-        p.layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-        p.fitInsetsTypes = 0
-        windows.addView(view, p)
-        result = view
-        toast("點一下畫面即可關閉翻譯")
+    private fun fullScreen() =
+        params(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, LayoutParams.FLAG_LAYOUT_NO_LIMITS).apply {
+            layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            fitInsetsTypes = 0
+        }
+
+    private fun showResult(now: Shown) {
+        windows.addView(now.view, fullScreen())
+        shown = now
     }
 
     private fun closeResult() {
-        result?.let(windows::removeView)
-        result = null
+        closeDetail()
+        shown?.let {
+            windows.removeView(it.view)
+            job?.cancel() // stop paying for translations nobody will read
+        }
+        shown = null
     }
 
-    private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+    /** Original and translation side by side, for one message. */
+    private fun openDetail(index: Int) {
+        val now = shown ?: return
+        val outcome = now.outcomes[index] ?: return
+        closeDetail()
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(0xFA202124.toInt(), 12)
+            setPadding(dp(20), dp(16), dp(20), dp(8))
+        }
+        fun line(text: String, size: Float, color: Int) = box.addView(TextView(this).apply {
+            this.text = text
+            textSize = size
+            setTextColor(color)
+            setPadding(0, 0, 0, dp(8))
+        })
+        line(now.blocks[index].text, 15f, 0xFFBDC1C6.toInt())
+        line(outcome.text, 18f, Color.WHITE)
+        if (outcome.note.isNotEmpty()) line("⚠ ${outcome.note}", 14f, 0xFFFFB74D.toInt())
+        line("來源：${outcome.engine}", 12f, 0xFF9AA0A6.toInt())
+        val row = LinearLayout(this)
+        fun button(label: String, action: () -> Unit) = row.addView(TextView(this).apply {
+            text = label
+            textSize = 15f
+            gravity = Gravity.CENTER
+            minHeight = dp(48)
+            setTextColor(0xFF8AB4F8.toInt())
+            setOnClickListener { action() }
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        button("複製譯文") { copy(outcome.text); closeDetail() }
+        button("Gemini 重翻") { closeDetail(); redo(index) }
+        button("關閉") { closeDetail() }
+        box.addView(row)
+        val scroll = ScrollView(this).apply { addView(box) }
+        val p = params((screenBounds().width() * 0.9).toInt(), LayoutParams.WRAP_CONTENT).apply { gravity = Gravity.CENTER }
+        windows.addView(scroll, p)
+        detail = scroll
+    }
+
+    private fun closeDetail() {
+        detail?.let(windows::removeView)
+        detail = null
+    }
+
+    private fun toast(text: String, long: Boolean = false) =
+        Toast.makeText(this, text, if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
 }

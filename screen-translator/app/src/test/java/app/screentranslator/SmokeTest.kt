@@ -43,16 +43,19 @@ class SmokeTest {
         val root = activity.window.decorView
         assertTrue(texts(root).any { it.text.contains("開啟無障礙設定") })
         save(root, "main")
+        val column = texts(root).first().parent as View
+        save(column, "settings")
     }
 
     @Test fun convertsToTraditional() {
         val t = Engine.traditionalConverter()!!
-        fun convert(s: String) = TextRules.polish("", t.transliterate(s), "zh")
+        fun convert(s: String) = TextRules.polish("", t.transliterate(s), "ja", "zh", emptyMap())
         assertEquals("頭盔什麼時候到貨", convert("头盔什么时候到货"))
         assertEquals("裡面等著軟體", convert("里面等着软件"))
     }
 
-    @org.junit.Before fun initMlKit() {
+    @org.junit.Before fun setUp() {
+        testVault()
         // The sandbox is shared between tests, so it may already be initialized.
         runCatching { com.google.mlkit.common.MlKit.initialize(RuntimeEnvironment.getApplication()) }
     }
@@ -63,13 +66,18 @@ class SmokeTest {
         val bubble = ReflectionHelpers.getField<TextView>(service, "bubble")
         fun menu() = ReflectionHelpers.getField<View?>(service, "menu")
         bubble.performClick()
-        assertEquals(4, texts(menu()!!).size)
+        assertEquals(7, texts(menu()!!).size)
+        menu()!!.let {
+            it.measure(View.MeasureSpec.makeMeasureSpec(500, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
+            it.layout(0, 0, 500, it.measuredHeight)
+            save(it, "menu")
+        }
 
         val seen = (1..4).map {
             texts(menu()!!).first { t -> t.text == "切換輸入語言" }.performClick()
             texts(menu()!!)[1].text.toString().substringAfter("→ ")
         }
-        assertEquals(listOf("英文", "塔加洛語（菲律賓）", "繁體中文", "日文"), seen)
+        assertEquals(listOf("英文", "菲律賓語", "繁體中文", "日文"), seen)
 
         texts(menu()!!)[1].performClick()
         shadowOf(android.os.Looper.getMainLooper()).idle()
@@ -84,15 +92,24 @@ class SmokeTest {
         val c = Canvas(image)
         c.drawColor(Color.WHITE)
         c.drawText("納期はいつですか", 40f, 100f, Paint().apply { textSize = 40f })
-        val v = ResultView(
-            RuntimeEnvironment.getApplication(), image,
-            listOf(
-                Translated("請問交貨日期是什麼時候？", Rect(40, 60, 380, 110), 44),
-                Translated("Kailan darating ang order ko? Salamat po.", Rect(40, 200, 420, 300), 44),
-            ),
+        val blocks = listOf(
+            Block("納期はいつですか", Rect(40, 60, 380, 110), 44),
+            Block("你的訂單什麼時候到？謝謝。", Rect(40, 200, 420, 300), 44),
         )
+        var picked = -1
+        var closed = false
+        val v = ResultView(RuntimeEnvironment.getApplication(), image, blocks, { picked = it }, { closed = true })
+        v.show(0, Outcome("請問交貨日期是什麼時候？", "", "離線模型"))
+        v.show(1, Outcome("Kailan darating ang order ko? Salamat po.", "請核對：3", "Gemini"))
+        v.status("點譯文看原文・點其他地方關閉")
         v.measure(View.MeasureSpec.makeMeasureSpec(822, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY))
         v.layout(0, 0, 822, 600)
         save(v, "result")
+        fun tap(x: Float, y: Float) = v.dispatchTouchEvent(android.view.MotionEvent.obtain(0, 0, android.view.MotionEvent.ACTION_UP, x, y, 0))
+        tap(100f, 250f)
+        assertEquals(1, picked)
+        assertFalse(closed)
+        tap(700f, 450f)
+        assertTrue(closed)
     }
 }

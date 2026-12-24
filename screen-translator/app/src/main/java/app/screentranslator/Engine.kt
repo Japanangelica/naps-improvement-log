@@ -21,15 +21,15 @@ import kotlinx.coroutines.tasks.await
 
 class Block(val text: String, val bounds: Rect, val lineHeight: Int)
 
-class Translated(val text: String, val bounds: Rect, val lineHeight: Int)
-
-/** On-device OCR and translation. */
+/** ML Kit: text recognition, language detection, and translation when the better models are unavailable. */
 class Engine {
     private val translators = HashMap<Pair<String, String>, Translator>()
     private val identifier = LanguageIdentification.getClient()
 
     // ML Kit outputs Simplified Chinese only.
     private val toTraditional: Transliterator? = traditionalConverter()
+
+    fun traditional(text: String) = toTraditional?.transliterate(text) ?: text
 
     suspend fun detect(text: String, pageIsJapanese: Boolean = false): String {
         TextRules.languageByScript(text, pageIsJapanese)?.let { return it }
@@ -51,22 +51,11 @@ class Engine {
         return text.split("\n").map { line ->
             if (line.isBlank()) return@map line
             val raw = translator.translate(line).await()
-            val local = if (to == "zh") toTraditional?.transliterate(raw) ?: raw else raw
-            TextRules.polish(line, local, to)
+            if (to == "zh") traditional(raw) else raw
         }.joinToString("\n")
     }
 
-    suspend fun translateScreen(image: Bitmap, source: String, target: String): List<Translated> {
-        val blocks = read(image, source).filter { TextRules.isTranslatable(it.text) }
-        val japanesePage = blocks.any { TextRules.hasKana(it.text) }
-        return blocks.mapNotNull { b ->
-            val from = if (source == "auto" || source == "en") detect(b.text, japanesePage) else source
-            if (from == target) return@mapNotNull null
-            Translated(translate(b.text, from, target), b.bounds, b.lineHeight)
-        }
-    }
-
-    private suspend fun read(image: Bitmap, source: String): List<Block> = when (source) {
+    suspend fun read(image: Bitmap, source: String): List<Block> = when (source) {
         "ja" -> recognize(image, JapaneseTextRecognizerOptions.Builder().build())
         "ko" -> recognize(image, KoreanTextRecognizerOptions.Builder().build())
         "auto" -> {
