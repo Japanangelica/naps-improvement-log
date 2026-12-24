@@ -12,7 +12,7 @@ object ScreenReader {
 
     fun read(root: AccessibilityNodeInfo?, screen: Rect, lineHeight: Int): Screen {
         if (root == null) return Screen(null, emptyList())
-        val list = largestScrollable(root, screen)
+        val list = messageList(root, screen)
         val listBounds = list?.let { Rect().also(it::getBoundsInScreen) }
         val items = texts(list ?: return Screen(null, emptyList()), screen).filterNot {
             TextRules.isChrome(it.text) || (isMine(it.bounds, screen) == null && TextRules.isDayLabel(it.text))
@@ -55,11 +55,15 @@ object ScreenReader {
             .sortedWith(compareBy({ it.bounds.top }, { it.bounds.left }))
     }
 
-    private fun largestScrollable(root: AccessibilityNodeInfo, screen: Rect): AccessibilityNodeInfo? {
+    /** A new chat has too few messages to scroll, so being a list counts as well. */
+    private fun isList(node: AccessibilityNodeInfo) = node.isScrollable || node.collectionInfo != null ||
+        node.className?.let { it.endsWith("RecyclerView") || it.endsWith("ListView") } == true
+
+    private fun messageList(root: AccessibilityNodeInfo, screen: Rect): AccessibilityNodeInfo? {
         var best: AccessibilityNodeInfo? = null
         var area = screen.width() * screen.height() / 5
         walk(root) { node ->
-            if (node.isScrollable && node.isVisibleToUser && !node.isEditable) {
+            if (isList(node) && node.isVisibleToUser && !node.isEditable) {
                 val b = Rect().also(node::getBoundsInScreen)
                 if (b.intersect(screen) && b.width() * b.height() >= area) {
                     // On a tie the inner one wins: pagers wrap the real list.

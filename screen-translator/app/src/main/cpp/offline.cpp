@@ -1,6 +1,7 @@
 // Minimal JNI bridge: load a GGUF model and complete one prompt at a time.
 // The caller (LocalModel.kt) guarantees single-threaded access.
 #include <jni.h>
+#include <atomic>
 #include <string>
 #include <vector>
 #include "llama.h"
@@ -10,6 +11,7 @@ namespace {
 llama_model *model = nullptr;
 llama_context *context = nullptr;
 constexpr int kContext = 1024;
+std::atomic<bool> stopped{false}; // the only thing another thread may touch
 
 void unload() {
     if (context) llama_free(context);
@@ -39,6 +41,7 @@ Java_app_screentranslator_LocalModel_nativeLoad(JNIEnv *env, jobject, jstring pa
     params.n_batch = kContext;
     params.n_threads = threads;
     params.n_threads_batch = threads;
+    params.abort_callback = [](void *) { return stopped.load(); }; // also stops in the middle of a long prompt
     context = llama_init_from_model(model, params);
     if (!context) unload();
     return context ? JNI_TRUE : JNI_FALSE;
@@ -64,7 +67,7 @@ Java_app_screentranslator_LocalModel_nativeComplete(JNIEnv *env, jobject, jbyteA
     llama_batch batch = llama_batch_get_one(tokens.data(), n);
     llama_token next = 0;
     for (int i = 0; i < maxTokens; i++) {
-        if (llama_decode(context, batch) != 0) break;
+        if (stopped || llama_decode(context, batch) != 0) break;
         next = llama_sampler_sample(sampler, context, -1);
         if (llama_vocab_is_eog(vocab, next)) { finished = true; break; }
         char piece[256];
@@ -78,6 +81,9 @@ Java_app_screentranslator_LocalModel_nativeComplete(JNIEnv *env, jobject, jbyteA
     env->SetByteArrayRegion(result, 0, (jsize) out.size(), reinterpret_cast<const jbyte *>(out.data()));
     return result;
 }
+
+extern "C" JNIEXPORT void JNICALL
+Java_app_screentranslator_LocalModel_nativeStop(JNIEnv *, jobject, jboolean stop) { stopped = stop; }
 
 extern "C" JNIEXPORT void JNICALL
 Java_app_screentranslator_LocalModel_nativeUnload(JNIEnv *, jobject) { unload(); }

@@ -10,8 +10,8 @@ android {
         applicationId = "app.screentranslator"
         minSdk = 30 // AccessibilityService.takeScreenshot
         targetSdk = 35
-        versionCode = 6
-        versionName = "2.9"
+        versionCode = 7
+        versionName = "3.0"
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild.cmake {
             arguments += listOf(

@@ -66,6 +66,7 @@ class TranslatorService : AccessibilityService() {
     private var message: View? = null
     private var messageTimer: Job? = null
     private var job: Job? = null
+    private var automatic = false // whether [job] was started by automatic translation
     private var replaced: Replaced? = null
     private var settling: Job? = null
     private var news: View? = null
@@ -214,6 +215,7 @@ class TranslatorService : AccessibilityService() {
         lastNews = key
         closeNews()
         if (wanted.isEmpty()) return
+        automatic = true
         job = scope.launch {
             val found = sortedMapOf<Int, Outcome>()
             try {
@@ -246,7 +248,7 @@ class TranslatorService : AccessibilityService() {
         }
         val p = params((screenBounds().width() * 0.94).toInt(), LayoutParams.WRAP_CONTENT).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = dp(96) // below the chat's title
+            y = dp(112) // below the chat's title
         }
         windows.addView(view, p)
         news = view
@@ -414,7 +416,11 @@ class TranslatorService : AccessibilityService() {
 
     /** Runs one action at a time, showing progress on the bubble and errors as a toast. */
     private fun run(action: suspend () -> Unit) {
-        if (job?.isActive == true) return toast("翻譯中，請稍候")
+        if (job?.isActive == true) {
+            if (!automatic) return toast("翻譯中，請稍候")
+            job?.cancel() // what the user asks for goes first
+        }
+        automatic = false
         job = scope.launch {
             bubble.text = "…"
             val slow = launch {

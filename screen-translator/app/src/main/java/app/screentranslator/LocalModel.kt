@@ -5,9 +5,11 @@ import android.content.Context
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
+import kotlin.coroutines.resume
 
 /** Tencent HY-MT1.5-1.8B, run on the phone with llama.cpp. */
 class LocalModel(private val libDir: String) {
@@ -25,7 +27,12 @@ class LocalModel(private val libDir: String) {
             }
             lastUse = System.currentTimeMillis()
             val maxTokens = (text.length * 2 + 48).coerceAtMost(400)
-            nativeComplete(prompt(text, from, to, glossary).toByteArray(), maxTokens)?.toString(Charsets.UTF_8)?.trim()
+            nativeStop(false)
+            val answer = suspendCancellableCoroutine { c ->
+                c.invokeOnCancellation { nativeStop(true) } // the user closed the result: stop using the battery
+                c.resume(nativeComplete(prompt(text, from, to, glossary).toByteArray(), maxTokens))
+            }
+            answer?.toString(Charsets.UTF_8)?.trim()
         }
 
     /** Gives the memory back when translation has been idle. */
@@ -38,6 +45,7 @@ class LocalModel(private val libDir: String) {
 
     private external fun nativeLoad(path: String, libDir: String, threads: Int): Boolean
     private external fun nativeComplete(prompt: ByteArray, maxTokens: Int): ByteArray?
+    private external fun nativeStop(stop: Boolean)
     private external fun nativeUnload()
 
     companion object {
