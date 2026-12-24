@@ -149,6 +149,15 @@ class BrainTest {
         assertTrue(brain.notice!!.contains("上限"))
     }
 
+    @Test fun toneIsOnlyForWhatTheUserSends() {
+        prefs.tone = Tone.HONORIFIC
+        val brain = brain()
+        runBlocking { brain.translate(listOf(Message(hard, false)), listOf(0), "zh", reading = true) { _, _ -> } }
+        assertFalse(requests.single().toString().contains("honorifics"))
+        runBlocking { brain.translate(listOf(Message("安全帽到了，請來拿。", true)), listOf(0), "ja") { _, _ -> } }
+        assertTrue(requests.last().toString().contains("honorifics"))
+    }
+
     @Test fun busyProFallsBackToLite() {
         prefs.tone = Tone.BUSINESS
         statusFor = { if (it == "gemini-helium") 503 else 200 }

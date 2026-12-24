@@ -17,7 +17,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import org.robolectric.shadows.ShadowToast
 import org.robolectric.util.ReflectionHelpers
 import java.io.File
 
@@ -82,7 +81,18 @@ class SmokeTest {
         texts(menu()!!)[1].performClick()
         shadowOf(android.os.Looper.getMainLooper()).idle()
         assertNull(menu())
-        assertEquals("請先點一下要翻譯的輸入框", ShadowToast.getTextOfLatestToast())
+        fun message() = ReflectionHelpers.getField<TextView?>(service, "message")
+        assertEquals("請先點一下要翻譯的輸入框", message()!!.text.toString())
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(4))
+        assertNull(message())
+
+        // One touch on the bubble reaches the open menu as an outside touch and must not reopen it.
+        bubble.performClick()
+        fun touch(v: View, action: Int) = v.dispatchTouchEvent(android.view.MotionEvent.obtain(9, 9, action, 5f, 5f, 0))
+        touch(menu()!!, android.view.MotionEvent.ACTION_OUTSIDE)
+        touch(bubble, android.view.MotionEvent.ACTION_DOWN)
+        touch(bubble, android.view.MotionEvent.ACTION_UP)
+        assertNull(menu())
         assertEquals("譯", bubble.text.toString())
         service.onDestroy()
     }
@@ -111,5 +121,18 @@ class SmokeTest {
         assertFalse(closed)
         tap(700f, 450f)
         assertTrue(closed)
+    }
+
+    @Test fun keepsTheBubbleColourWhenTheTextBoxFillsTheBubble() {
+        val blue = 0xFF8CABD9.toInt()
+        val green = 0xFF8DE055.toInt()
+        val image = Bitmap.createBitmap(400, 200, Bitmap.Config.ARGB_8888)
+        val bubble = Rect(100, 50, 380, 120)
+        Canvas(image).apply { drawColor(blue); drawRect(bubble, Paint().apply { color = green }) }
+        val v = ResultView(RuntimeEnvironment.getApplication(), image, listOf(Block("はい", bubble, 40)), {}, {})
+        v.show(0, Outcome("好", "", "Gemini"))
+        val out = Bitmap.createBitmap(400, 200, Bitmap.Config.ARGB_8888).also { v.draw(Canvas(it)) }
+        assertEquals(green, out.getPixel(370, 110))
+        assertEquals(blue, out.getPixel(20, 20))
     }
 }

@@ -21,6 +21,8 @@ class ResultView(
 ) : View(context) {
     private class Label(val area: Rect, val background: Int, val layout: StaticLayout, val warn: Boolean)
 
+    private companion object { const val STEPS = 20 }
+
     private val density = resources.displayMetrics.density
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val pad = (3 * density).toInt()
@@ -42,10 +44,7 @@ class ResultView(
 
     private fun label(block: Block, outcome: Outcome): Label {
         val b = block.bounds
-        // The pixel just outside the text is almost always its background.
-        val background = image.getPixel(
-            (b.left - pad).coerceIn(0, image.width - 1), (b.top - pad).coerceIn(0, image.height - 1)
-        ) or 0xFF000000.toInt()
+        val background = background(b)
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = if (Color.luminance(background) > 0.4f) Color.BLACK else Color.WHITE
         }
@@ -58,6 +57,17 @@ class ResultView(
         }
         val area = Rect(b.left - pad, b.top - pad, maxOf(b.right, b.left + layout.width) + pad, maxOf(b.bottom, b.top + layout.height) + pad)
         return Label(area, background, layout, outcome.note.isNotEmpty())
+    }
+
+    /** The most common colour in the text's box: the bubble, not the wallpaper around it. */
+    private fun background(b: Rect): Int {
+        val seen = HashMap<Int, Int>()
+        for (row in 1..STEPS) for (column in 1..STEPS) {
+            val x = (b.left + b.width() * column / (STEPS + 1)).coerceIn(0, image.width - 1)
+            val y = (b.top + b.height() * row / (STEPS + 1)).coerceIn(0, image.height - 1)
+            seen.merge(image.getPixel(x, y) or 0xFF000000.toInt(), 1, Int::plus)
+        }
+        return seen.maxBy { it.value }.key
     }
 
     private fun layout(text: String, paint: TextPaint, size: Float, width: Int): StaticLayout {

@@ -20,10 +20,10 @@ import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -52,9 +52,12 @@ class TranslatorService : AccessibilityService() {
     private lateinit var bubble: TextView
     private lateinit var bubblePosition: LayoutParams
     private var menu: View? = null
+    private var closedByTouch = -1L // downTime of the touch outside the menu that closed it
     private lateinit var brain: Brain
     private var shown: Shown? = null
     private var detail: View? = null
+    private var message: View? = null
+    private var messageTimer: Job? = null
     private var job: Job? = null
     private var replaced: Replaced? = null
 
@@ -92,6 +95,7 @@ class TranslatorService : AccessibilityService() {
             (applicationContext as App).brain = null
             closeMenu()
             closeResult()
+            closeMessage()
             windows.removeView(bubble)
             engine.close()
         }
@@ -120,14 +124,28 @@ class TranslatorService : AccessibilityService() {
 
     private fun readScreen() = ScreenReader.read(rootInActiveWindow, screenBounds(), dp(24))
 
+    /** Key labels and the clock are not messages, and sending them to Gemini would cost money. */
+    private fun keyboardAndBars(): List<Rect> {
+        val screen = screenBounds()
+        return getWindows().mapNotNull { w ->
+            val b = Rect().also(w::getBoundsInScreen)
+            // A tall system window is an open notification panel, which may be worth reading.
+            val bar = w.type == AccessibilityWindowInfo.TYPE_SYSTEM && b.height() < screen.height() / 5
+            b.takeIf { bar || w.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+        }
+    }
+
     private fun messages(blocks: List<Block>) = blocks.map { Message(it.text, ScreenReader.isMine(it.bounds, screenBounds())) }
 
     private fun translateScreen() = run {
         bubble.visibility = View.INVISIBLE
+        closeMessage()
         val screen: Screen
+        val covered: List<Rect>
         val image = try {
             delay(200) // let the menu and bubble leave the screen
             screen = readScreen()
+            covered = keyboardAndBars()
             capture()
         } finally {
             bubble.visibility = View.VISIBLE
@@ -136,6 +154,7 @@ class TranslatorService : AccessibilityService() {
         // Some apps hide their text from other apps; then it is read from the picture.
         val exact = screen.blocks.any { TextRules.isTranslatable(it.text) }
         val blocks = if (exact) screen.blocks else engine.read(image, source)
+            .filterNot { b -> covered.any { it.contains(b.bounds.centerX(), b.bounds.centerY()) } }
         val visible = messages(blocks)
         val log = brain.remember(if (exact) screen.chat else null, visible)
         val start = startOf(log, visible)
@@ -147,7 +166,7 @@ class TranslatorService : AccessibilityService() {
         val now = Shown(view, blocks, log, blocks.indices.map { it + start })
         view.status("翻譯中…")
         showResult(now)
-        brain.translate(log, wanted, prefs.screenTarget, source.takeIf { it != "auto" && it != "en" }) { i, outcome ->
+        brain.translate(log, wanted, prefs.screenTarget, source.takeIf { it != "auto" && it != "en" }, reading = true) { i, outcome ->
             now.outcomes[i - start] = outcome
             view.show(i - start, outcome)
             view.status("已翻譯 ${now.outcomes.size} 則，繼續處理中…")
@@ -166,7 +185,7 @@ class TranslatorService : AccessibilityService() {
     private fun redo(index: Int) = run {
         val now = shown ?: return@run
         now.view.status("Gemini 翻譯中…")
-        brain.translate(now.log, listOf(now.offset[index]), prefs.screenTarget, force = true) { _, outcome ->
+        brain.translate(now.log, listOf(now.offset[index]), prefs.screenTarget, force = true, reading = true) { _, outcome ->
             now.outcomes[index] = outcome
             now.view.show(index, outcome)
         }
@@ -316,7 +335,8 @@ class TranslatorService : AccessibilityService() {
                     }
                     if (dragging) placeBubble(startX + dx.toInt(), startY + dy.toInt())
                 }
-                MotionEvent.ACTION_UP -> if (!dragging) v.performClick()
+                // The same touch may already have closed the menu; do not open it again.
+                MotionEvent.ACTION_UP -> if (!dragging && e.downTime != closedByTouch) v.performClick()
             }
             true
         }
@@ -333,6 +353,7 @@ class TranslatorService : AccessibilityService() {
         windows.updateViewLayout(bubble, bubblePosition)
     }
 
+    @SuppressLint("ClickableViewAccessibility")
     private fun openMenu() {
         val list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -364,11 +385,18 @@ class TranslatorService : AccessibilityService() {
         val width = dp(250)
         val height = dp(7 * 48 + 12)
         val screen = windows.currentWindowMetrics.bounds
-        val p = params(width, LayoutParams.WRAP_CONTENT)
+        val p = params(width, LayoutParams.WRAP_CONTENT, LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH)
         val left = bubblePosition.x - width - dp(8)
         p.x = if (left >= 0) left else (bubblePosition.x + bubblePosition.width + dp(8)).coerceAtMost(screen.width() - width)
         p.y = bubblePosition.y.coerceAtMost(screen.height() - height - dp(48)).coerceAtLeast(0)
         val scroll = ScrollView(this).apply { addView(list) }
+        scroll.setOnTouchListener { _, e ->
+            if (e.actionMasked == MotionEvent.ACTION_OUTSIDE) {
+                closedByTouch = e.downTime
+                closeMenu()
+            }
+            false
+        }
         windows.addView(scroll, p)
         menu = scroll
     }
@@ -442,6 +470,34 @@ class TranslatorService : AccessibilityService() {
         detail = null
     }
 
-    private fun toast(text: String, long: Boolean = false) =
-        Toast.makeText(this, text, if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
+    /** A message of our own: Android drops the toasts of apps that may not post notifications. */
+    private fun toast(text: String, long: Boolean = false) {
+        closeMessage()
+        val view = TextView(this).apply {
+            this.text = text
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            background = rounded(0xF2202124.toInt(), 20)
+            setPadding(dp(20), dp(12), dp(20), dp(12))
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        // Above the middle, clear of the keyboard and the input box.
+        val p = params(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, LayoutParams.FLAG_NOT_TOUCHABLE).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = screenBounds().height() / 5
+        }
+        windows.addView(view, p)
+        message = view
+        messageTimer = scope.launch {
+            delay(if (long) 6_000 else 3_000)
+            closeMessage()
+        }
+    }
+
+    private fun closeMessage() {
+        message?.let(windows::removeView)
+        message = null
+        messageTimer?.cancel()
+        messageTimer = null
+    }
 }

@@ -3,6 +3,7 @@ package app.screentranslator
 import android.app.Activity
 import android.content.ComponentName
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
@@ -10,6 +11,7 @@ import android.text.InputType
 import android.view.View
 import android.view.Window
 import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -60,10 +62,15 @@ class MainActivity : Activity() {
             }
         })
 
+        // Without a title bar the system does not darken its icons on our light background.
+        val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        val bars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        window.insetsController?.setSystemBarsAppearance(if (dark) 0 else bars, bars)
+
         heading("1. 開啟懸浮按鈕")
         serviceStatus = text("")
         button("開啟無障礙設定") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-        text("若開關是灰色：先按下方按鈕進入應用程式資訊，點右上角「⋮」→「允許受限制的設定」，再回來開啟。")
+        text("若開關是灰色：① 先點一下該開關，讓系統顯示「受限制的設定」。② 再按下方按鈕，點右上角「⋮」→「允許受限制的設定」。③ 回來開啟。未經過步驟 ①，「⋮」不會出現。")
         button("應用程式資訊") {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         }

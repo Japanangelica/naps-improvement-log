@@ -16,6 +16,10 @@ class Brain(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<Message>>?) = size > 20
     }
 
+    private companion object {
+        const val AS_SOURCE = "exactly as polite and as direct as each source message; add no apology, courtesy or softening it does not contain"
+    }
+
     private class Job(val index: Int, val from: String, val key: String, val plan: Router.Plan)
 
     /** Something the user should know about the last run, such as a reached limit. */
@@ -32,15 +36,21 @@ class Brain(
 
     /**
      * Translates the messages of [log] at [wanted], calling [done] as each becomes ready.
-     * [force] skips the cache and the offline model.
+     * [force] skips the cache and the offline model. [reading] is for messages the user received:
+     * the chosen tone is for what the user sends, and would put words in the other person's mouth.
      */
     suspend fun translate(
-        log: List<Message>, wanted: List<Int>, target: String, source: String? = null, force: Boolean = false,
+        log: List<Message>, wanted: List<Int>, target: String, source: String? = null, force: Boolean = false, reading: Boolean = false,
         done: suspend (index: Int, outcome: Outcome) -> Unit,
     ) {
         notice = null
         val mode = prefs.mode
-        val tone = prefs.tone
+        val tone = if (reading) Tone.POLITE else prefs.tone
+        val toneText = when {
+            reading -> AS_SOURCE
+            tone == Tone.CUSTOM -> prefs.customTone.ifBlank { "natural" }
+            else -> tone.prompt
+        }
         val glossary = prefs.glossary
         val japanesePage = log.any { TextRules.hasKana(it.text) }
         val pending = ArrayList<Job>()
@@ -50,14 +60,14 @@ class Brain(
             if (from == target) continue
             val plan = if (force) Router.Plan(Tier.PRO, 12) else Router.plan(text, mode, tone, prefs.contextSize, from == "tl" || target != "zh")
             val before = if (plan.tier == Tier.OFFLINE) emptyList() else log.subList(maxOf(0, i - plan.context), i)
-            val key = Cache.key(text, from, target, mode, tone, prefs.customTone, glossary, plan.tier, before.map { "${it.mine}${it.text}" })
+            val key = Cache.key(text, from, target, mode, tone, toneText, glossary, plan.tier, before.map { "${it.mine}${it.text}" })
             val known = if (force) null else cache.get(key)
             if (known != null) done(i, known) else pending += Job(i, from, key, plan)
         }
 
         val online = pending.filter { it.plan.tier != Tier.OFFLINE && !Router.isSensitive(log[it.index].text) }
         val failed = ArrayList<Job>()
-        for ((tier, jobs) in online.groupBy { it.plan.tier }) failed += askGemini(log, jobs, tier, target, tone, glossary, done)
+        for ((tier, jobs) in online.groupBy { it.plan.tier }) failed += askGemini(log, jobs, tier, target, toneText, glossary, done)
 
         val upgrade = ArrayList<Job>()
         for (job in pending - online.toSet() + failed) {
@@ -79,7 +89,7 @@ class Brain(
             }
         }
         if (upgrade.isNotEmpty()) {
-            for (job in askGemini(log, upgrade, Tier.LITE, target, tone, glossary, done)) {
+            for (job in askGemini(log, upgrade, Tier.LITE, target, toneText, glossary, done)) {
                 val text = log[job.index].text
                 offline(text, job.from, target, TextRules.termsFor(text, job.from, target, glossary))?.let { done(job.index, checked(text, it)) }
             }
@@ -95,7 +105,7 @@ class Brain(
 
     /** All jobs in one request. Returns those that still need a translation. */
     private suspend fun askGemini(
-        log: List<Message>, jobs: List<Job>, tier: Tier, target: String, tone: Tone, glossary: Map<String, String>,
+        log: List<Message>, jobs: List<Job>, tier: Tier, target: String, toneText: String, glossary: Map<String, String>,
         done: suspend (Int, Outcome) -> Unit,
     ): List<Job> {
         blocked()?.let { notice = it; return jobs }
@@ -109,7 +119,6 @@ class Brain(
             lines += Gemini.Line(log[i].text, log[i].mine, i in ids)
         }
         val terms = jobs.map { TextRules.termsFor(log[it.index].text, it.from, target, glossary) }.fold(emptyMap<String, String>()) { a, b -> a + b }
-        val toneText = if (tone == Tone.CUSTOM) prefs.customTone.ifBlank { "natural" } else tone.prompt
 
         suspend fun call(model: Gemini.Model, review: String = ""): Gemini.Reply =
             gemini.translate(prefs.apiKey, model, lines, target, toneText, terms, review).also { usage.add(it.tokens, it.dollars) }

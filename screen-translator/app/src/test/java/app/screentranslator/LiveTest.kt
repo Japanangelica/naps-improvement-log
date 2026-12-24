@@ -33,7 +33,7 @@ class LiveTest {
         suspend fun go(title: String, target: String, wanted: List<Int>, log: List<Message>) {
             println("## $title")
             val out = HashMap<Int, Outcome>()
-            brain.translate(log, wanted, target) { i, o -> out[i] = o }
+            brain.translate(log, wanted, target, reading = target == "zh") { i, o -> out[i] = o }
             for (i in wanted) println("[${out[i]?.engine}] ${log[i].text}\n      => ${out[i]?.text} ${out[i]?.note?.let { if (it.isEmpty()) "" else "（$it）" }}")
             println("notice=${brain.notice}")
             assertEquals(wanted.toSet(), out.keys)

@@ -3,6 +3,7 @@ package app.screentranslator
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.icu.text.Transliterator
+import com.google.android.gms.tasks.Task
 import com.google.mlkit.common.model.RemoteModelManager
 import com.google.mlkit.nl.languageid.LanguageIdentification
 import com.google.mlkit.nl.translate.TranslateLanguage
@@ -18,12 +19,15 @@ import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
 
 class Block(val text: String, val bounds: Rect, val lineHeight: Int)
 
 /** ML Kit: text recognition, language detection, and translation when the better models are unavailable. */
 class Engine {
     private val translators = HashMap<Pair<String, String>, Translator>()
+    private val downloads = HashMap<Pair<String, String>, Task<Void>>()
     private val identifier = LanguageIdentification.getClient()
 
     // ML Kit outputs Simplified Chinese only.
@@ -46,13 +50,23 @@ class Engine {
                 TranslatorOptions.Builder().setSourceLanguage(from).setTargetLanguage(to).build()
             )
         }
-        translator.downloadModelIfNeeded().await()
+        ready(from to to, translator)
         // Line by line, so that paragraphs typed by the user survive.
         return text.split("\n").map { line ->
             if (line.isBlank()) return@map line
             val raw = translator.translate(line).await()
             if (to == "zh") traditional(raw) else raw
         }.joinToString("\n")
+    }
+
+    /** Waits briefly for the language pack. The download goes on, so a later message can use it. */
+    private suspend fun ready(pair: Pair<String, String>, translator: Translator) {
+        val first = pair !in downloads
+        val download = downloads.getOrPut(pair) { translator.downloadModelIfNeeded() }
+        if (!download.isComplete && first) withTimeoutOrNull(5_000) { download.await() }
+        if (download.isSuccessful) return
+        if (download.isComplete) downloads.remove(pair) // failed: try again next time
+        throw IOException("language pack not ready")
     }
 
     suspend fun read(image: Bitmap, source: String): List<Block> = when (source) {
