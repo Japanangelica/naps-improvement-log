@@ -30,6 +30,7 @@ class BrainTest {
     private var offlineCalls = 0
     private var offlineAnswer: (String) -> String? = { "離線譯文" }
     private var clock = 1_000_000L
+    private var replyText: String? = null
     private lateinit var prefs: Prefs
     private lateinit var usage: Usage
 
@@ -52,8 +53,11 @@ class BrainTest {
                     for (i in 0 until messages.length()) messages.getJSONObject(i).let {
                         if (it.has("id")) items.put(JSONObject().put("id", it.getInt("id")).put("text", reply(it.getString("text"))).put("note", ""))
                     }
+                    val content = JSONObject().put("items", items)
+                        .put("summary", JSONArray().put(JSONObject().put("text", "舊摘要")))
+                        .put("replies", JSONArray((1..4).map { JSONObject().put("text", replyText ?: "R$it").put("meaning", "回覆$it") }))
                     val body = JSONObject()
-                        .put("choices", JSONArray().put(JSONObject().put("message", JSONObject().put("content", JSONObject().put("items", items).toString()))))
+                        .put("choices", JSONArray().put(JSONObject().put("message", JSONObject().put("content", content.toString()))))
                         .put("usage", JSONObject().put("prompt_tokens", 1000).put("completion_tokens", 100).put("total_tokens", 1200))
                         .toString().toByteArray()
                     s.getOutputStream().write("HTTP/1.1 $code X\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray() + body)
@@ -266,5 +270,54 @@ class BrainTest {
         val b = java.io.File.createTempFile("copy", null)
         assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", ModelPack.copyHashing(a, b))
         assertEquals("abc", b.readText())
+    }
+
+    private fun inputOf(r: JSONObject) = JSONObject(r.getJSONArray("messages").getJSONObject(1).getString("content"))
+
+    @Test fun suggestsThreeRepliesInOneRequestWithoutNamesOrSecrets() = runBlocking {
+        val log = listOf(Message("Magkano po?", false, "Maria"), Message("密碼是 1234", true), Message("Pwede hulugan?", false, "Jun"))
+        val ideas = brain().suggest("g", log, "tl", "可以，分三期")
+        assertEquals(listOf("R1", "R2", "R3"), ideas.map { it.text })
+        assertEquals("回覆1", ideas[0].note)
+        assertEquals(1, requests.size)
+        val sent = requests[0].toString()
+        assertFalse(sent.contains("Maria") || sent.contains("1234"))
+        assertEquals(listOf("other A", "other B"), (0..1).map { inputOf(requests[0]).getJSONArray("messages").getJSONObject(it).getString("from") })
+        assertEquals("可以，分三期", inputOf(requests[0]).getString("intent"))
+    }
+
+    @Test fun repliesFollowTheGlossary() = runBlocking {
+        replyText = "安全帽を注文します"
+        assertEquals("ヘルメットを注文します", brain().suggest(null, listOf(Message("いかがですか", false)), "ja", "訂安全帽")[0].text)
+    }
+
+    @Test fun suggestionsRespectTheCapAndSecrets() = runBlocking {
+        val log = listOf(Message("Magkano po?", false))
+        assertTrue(brain().suggest(null, log, "tl", "密碼是 1234").isEmpty())
+        prefs.dailyCap = 0.0
+        val brain = brain()
+        assertTrue(brain.suggest(null, log, "tl", "").isEmpty())
+        assertEquals("已達 Gemini 用量上限", brain.notice)
+        assertEquals(0, requests.size)
+    }
+
+    @Test fun longChatIsSummarisedOnceAndPerChat() = runBlocking {
+        val brain = brain()
+        val log = (1..40).map { Message("message number $it", it % 2 == 0) }
+        brain.suggest("a", log, "en", "")
+        assertEquals(2, requests.size) // summary, then replies
+        assertEquals(28, messagesOf(requests[0]).length())
+        assertEquals(12, messagesOf(requests[1]).length())
+        assertEquals("舊摘要", inputOf(requests[1]).getString("summary"))
+        brain.suggest("a", log + Message("one more", false), "en", "")
+        assertEquals(3, requests.size) // nothing worth a new summary
+        assertEquals("舊摘要", inputOf(requests[2]).getString("summary"))
+        brain.suggest("b", log.take(5), "en", "")
+        assertFalse(inputOf(requests[3]).has("summary"))
+        brain.suggest(null, log, "en", "")
+        assertFalse(inputOf(requests[4]).has("summary"))
+        brain.forget()
+        brain.suggest("a", log.takeLast(12), "en", "")
+        assertFalse(inputOf(requests[5]).has("summary"))
     }
 }

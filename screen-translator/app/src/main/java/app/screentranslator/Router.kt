@@ -70,7 +70,8 @@ object Router {
     }.sum() % 10 == 0
 }
 
-data class Message(val text: String, val mine: Boolean?)
+/** [who] is the name shown above a message in a group chat. */
+data class Message(val text: String, val mine: Boolean?, val who: String? = null)
 
 /** What has been seen of one chat, kept in memory only so that chats can never mix. */
 object ChatLog {

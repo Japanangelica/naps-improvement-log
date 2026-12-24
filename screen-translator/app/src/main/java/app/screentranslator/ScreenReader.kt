@@ -1,6 +1,7 @@
 package app.screentranslator
 
 import android.graphics.Rect
+import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
 
 class Screen(val chat: String?, val blocks: List<Block>)
@@ -13,12 +14,23 @@ object ScreenReader {
         if (root == null) return Screen(null, emptyList())
         val list = largestScrollable(root, screen)
         val listBounds = list?.let { Rect().also(it::getBoundsInScreen) }
-        val blocks = texts(list ?: return Screen(null, emptyList()), screen).filterNot { TextRules.isChrome(it.text) }
-            .map { Block(it.text, it.bounds, minOf(it.bounds.height(), lineHeight)) }
+        val items = texts(list ?: return Screen(null, emptyList()), screen).filterNot {
+            TextRules.isChrome(it.text) || (isMine(it.bounds, screen) == null && TextRules.isDayLabel(it.text))
+        }
+        val rows = items.map { Speakers.Row(it.text, it.bounds.left, it.bounds.top, it.bounds.bottom, isMine(it.bounds, screen)) }
+        val speakers = Speakers.find(rows, lineHeight) { textSize(items[it].node) }
+        val blocks = items.indices.filterNot { it in speakers.labels }
+            .map { Block(items[it].text, items[it].bounds, minOf(items[it].bounds.height(), lineHeight), speakers.who[it]) }
         val title = texts(root, screen)
             .filter { it.bounds.bottom <= listBounds!!.top + lineHeight / 2 && it.text.any(Char::isLetterOrDigit) }
-            .maxByOrNull { it.bounds.height() }?.text
+            .maxByOrNull { it.bounds.height() }?.text?.let(TextRules::chatTitle)
         return Screen(title?.let { "${root.packageName}/$it" }, blocks)
+    }
+
+    /** Pixels, or 0 when the app does not say. */
+    private fun textSize(node: AccessibilityNodeInfo): Float {
+        node.refreshWithExtraData(AccessibilityNodeInfo.EXTRA_DATA_RENDERING_INFO_KEY, Bundle())
+        return node.extraRenderingInfo?.textSizeInPx ?: 0f
     }
 
     fun isMine(bounds: Rect, screen: Rect): Boolean? {
@@ -27,7 +39,7 @@ object ScreenReader {
         return if (kotlin.math.abs(left - right) < screen.width() / 12) null else left > right
     }
 
-    private class Item(val text: String, val bounds: Rect)
+    private class Item(val text: String, val bounds: Rect, val node: AccessibilityNodeInfo)
 
     private fun texts(root: AccessibilityNodeInfo, screen: Rect): List<Item> {
         val found = ArrayList<Item>()
@@ -35,7 +47,7 @@ object ScreenReader {
             val text = node.text?.toString()?.trim().orEmpty()
             if (text.isNotEmpty() && node.isVisibleToUser && !node.isEditable && !node.isPassword) {
                 val b = Rect().also(node::getBoundsInScreen)
-                if (b.intersect(screen) && b.height() > 4) found += Item(text, b)
+                if (b.intersect(screen) && b.height() > 4) found += Item(text, b, node)
             }
         }
         // A container may repeat the text of its child.

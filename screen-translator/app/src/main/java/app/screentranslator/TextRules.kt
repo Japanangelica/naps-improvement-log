@@ -123,6 +123,17 @@ object TextRules {
 
     private val chrome = Regex("^(上午|下午|午前|午後|昨天|今天|昨日|今日|am|pm)?\\s*\\d{1,2}[:：]\\d{2}\\s*(am|pm)?$|^(已讀|既読|read|已送達|seen|delivered)\\s*\\d*$", RegexOption.IGNORE_CASE)
 
+    private val dayLabel = Regex(
+        "(今天|昨天|今日|昨日|today|yesterday|(\\d{4}\\s*[年/.-]\\s*)?\\d{1,2}\\s*[月/.-]\\s*\\d{1,2}\\s*日?)\\s*[(（,]?\\s*((週|星期)?[一二三四五六日月火水木金土](曜日?)?|(mon|tue|wed|thu|fri|sat|sun)[a-z]*)?\\s*[)）]?",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** The date between messages. Only for text in the middle of the screen: "1/15" can also be an answer. */
+    fun isDayLabel(s: String) = dayLabel.matches(s.trim())
+
+    /** A group's title carries its member count, which changes while the chat stays the same. */
+    fun chatTitle(s: String) = s.replace(Regex("\\s*[(（]\\d+[)）]\\s*$"), "")
+
     /** Clock times and read marks around the messages. */
     fun isChrome(s: String) = chrome.matches(s.trim())
 }

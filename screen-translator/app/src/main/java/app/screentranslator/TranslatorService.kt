@@ -163,7 +163,7 @@ class TranslatorService : AccessibilityService() {
         }
     }
 
-    private fun messages(blocks: List<Block>) = blocks.map { Message(it.text, ScreenReader.isMine(it.bounds, screenBounds())) }
+    private fun messages(blocks: List<Block>) = blocks.map { Message(it.text, ScreenReader.isMine(it.bounds, screenBounds()), it.who) }
 
     private fun translateScreen() = run {
         bubble.visibility = View.INVISIBLE
@@ -194,7 +194,7 @@ class TranslatorService : AccessibilityService() {
         val now = Shown(view, blocks, log, blocks.indices.map { it + start })
         view.status("翻譯中…")
         showResult(now)
-        brain.translate(log, wanted, prefs.screenTarget, source.takeIf { it != "auto" && it != "en" }, reading = true) { i, outcome ->
+        brain.translate(log, wanted, prefs.screenTarget, source.takeIf { it != "auto" && it != "en" }, reading = true, chat = if (exact) screen.chat else null) { i, outcome ->
             now.outcomes[i - start] = outcome
             view.show(i - start, outcome)
             view.status("已翻譯 ${now.outcomes.size} 則，繼續處理中…")
@@ -237,7 +237,7 @@ class TranslatorService : AccessibilityService() {
         val screen = readScreen()
         val log = brain.remember(screen.chat, messages(screen.blocks)) + Message(before, true)
         var outcome: Outcome? = null
-        brain.translate(log, listOf(log.lastIndex), target, source, force) { _, o -> outcome = o }
+        brain.translate(log, listOf(log.lastIndex), target, source, force, chat = screen.chat) { _, o -> outcome = o }
         val done = outcome ?: throw UserError(brain.notice ?: "翻譯失敗，原文已保留")
 
         node.refresh()
@@ -248,6 +248,35 @@ class TranslatorService : AccessibilityService() {
         } else {
             copy(done.text)
             toast("此 App 不允許直接替換，譯文已複製，請長按貼上")
+        }
+    }
+
+    /** Three replies to the chat on screen. Chinese already typed in the input box is what they should say. */
+    private fun suggestReplies() = run {
+        val node = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable && !it.isPassword }
+        val typed = node?.takeUnless { it.isShowingHintText }?.text?.toString().orEmpty()
+        val screen = readScreen()
+        val log = brain.remember(screen.chat, messages(screen.blocks))
+        if (log.none { TextRules.isTranslatable(it.text) }) throw UserError("讀取不到這個 App 的對話，無法提供建議")
+        // Answer in the language the other person writes.
+        val theirs = log.lastOrNull { it.mine != true && TextRules.isTranslatable(it.text) }?.let { engine.detect(it.text) }
+        val target = theirs?.takeIf { it in Prefs.languages && it != "zh" } ?: prefs.inputTarget
+        val intent = typed.takeIf { it.isNotBlank() && engine.detect(it) == "zh" }.orEmpty()
+        val ideas = brain.suggest(screen.chat, log, target, intent)
+        if (ideas.isEmpty()) throw UserError(brain.notice ?: "目前無法提供建議")
+        showReplies(ideas, node, typed, if (intent.isEmpty()) "回覆建議" else "依您輸入的內容")
+        brain.notice?.let { toast(it, long = true) }
+    }
+
+    /** Only fills the input box; sending stays with the user. */
+    private fun useReply(text: String, node: AccessibilityNodeInfo?, typed: String) {
+        closeDetail()
+        val untouched = node != null && node.refresh() && (if (node.isShowingHintText) "" else node.text?.toString().orEmpty()) == typed
+        if (untouched && setText(node!!, text)) {
+            replaced = Replaced(node, typed, text)
+        } else {
+            copy(text)
+            toast("回覆已複製，請長按輸入框貼上")
         }
     }
 
@@ -410,6 +439,7 @@ class TranslatorService : AccessibilityService() {
         fun <T> next(all: List<T>, now: T) = all[(all.indexOf(now) + 1) % all.size]
         item("全螢幕翻譯 → ${Prefs.languages[prefs.screenTarget]}") { translateScreen() }
         item("翻譯輸入框 → ${Prefs.languages[prefs.inputTarget]}") { translateInput() }
+        item("回覆建議") { suggestReplies() }
         item("用 Gemini 重翻輸入框") { translateInput(force = true) }
         item("還原輸入框") { undoInput() }
         item("切換輸入語言") {
@@ -420,7 +450,7 @@ class TranslatorService : AccessibilityService() {
         item("模式：${prefs.mode.label}") { prefs.mode = next(Mode.entries, prefs.mode); openMenu() }
 
         val width = dp(250)
-        val height = dp(7 * 48 + 12)
+        val height = dp(8 * 48 + 12)
         val screen = windows.currentWindowMetrics.bounds
         val p = params(width, LayoutParams.WRAP_CONTENT, LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH)
         val left = bubblePosition.x - width - dp(8)
@@ -468,38 +498,58 @@ class TranslatorService : AccessibilityService() {
         val now = shown ?: return
         val outcome = now.outcomes[index] ?: return
         closeDetail()
-        val box = LinearLayout(this).apply {
+        val card = Card()
+        card.line(now.blocks[index].text, 15f, 0xFFBDC1C6.toInt())
+        card.line(outcome.text, 18f, Color.WHITE)
+        if (outcome.note.isNotEmpty()) card.line("⚠ ${outcome.note}", 14f, 0xFFFFB74D.toInt())
+        card.line("來源：${outcome.engine}", 12f, 0xFF9AA0A6.toInt())
+        card.show("複製譯文" to { copy(outcome.text); closeDetail() }, "Gemini 重翻" to { closeDetail(); redo(index) }, "關閉" to { closeDetail() })
+    }
+
+    private fun showReplies(ideas: List<Outcome>, node: AccessibilityNodeInfo?, typed: String, title: String) {
+        closeDetail()
+        val card = Card()
+        card.line("$title・點選後填入輸入框，由您確認送出", 13f, 0xFFBDC1C6.toInt())
+        for (idea in ideas) {
+            val use = { useReply(idea.text, node, typed) }
+            card.line(idea.text, 17f, Color.WHITE, use)
+            card.line(idea.note, 14f, 0xFFBDC1C6.toInt(), use)
+        }
+        card.show("換一批" to { closeDetail(); suggestReplies() }, "關閉" to { closeDetail() })
+    }
+
+    /** A dark panel in the middle of the screen, with a row of buttons below. */
+    private inner class Card {
+        private val box = LinearLayout(this@TranslatorService).apply {
             orientation = LinearLayout.VERTICAL
             background = rounded(0xFA202124.toInt(), 12)
             setPadding(dp(20), dp(16), dp(20), dp(8))
         }
-        fun line(text: String, size: Float, color: Int) = box.addView(TextView(this).apply {
+
+        fun line(text: String, size: Float, color: Int, action: (() -> Unit)? = null) = box.addView(TextView(this@TranslatorService).apply {
             this.text = text
             textSize = size
             setTextColor(color)
-            setPadding(0, 0, 0, dp(8))
+            setPadding(0, if (action == null) 0 else dp(4), 0, dp(8))
+            if (action != null) setOnClickListener { action() }
         })
-        line(now.blocks[index].text, 15f, 0xFFBDC1C6.toInt())
-        line(outcome.text, 18f, Color.WHITE)
-        if (outcome.note.isNotEmpty()) line("⚠ ${outcome.note}", 14f, 0xFFFFB74D.toInt())
-        line("來源：${outcome.engine}", 12f, 0xFF9AA0A6.toInt())
-        val row = LinearLayout(this)
-        fun button(label: String, action: () -> Unit) = row.addView(TextView(this).apply {
-            text = label
-            textSize = 15f
-            gravity = Gravity.CENTER
-            minHeight = dp(48)
-            setTextColor(0xFF8AB4F8.toInt())
-            setOnClickListener { action() }
-        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        button("複製譯文") { copy(outcome.text); closeDetail() }
-        button("Gemini 重翻") { closeDetail(); redo(index) }
-        button("關閉") { closeDetail() }
-        box.addView(row)
-        val scroll = ScrollView(this).apply { addView(box) }
-        val p = params((screenBounds().width() * 0.9).toInt(), LayoutParams.WRAP_CONTENT).apply { gravity = Gravity.CENTER }
-        windows.addView(scroll, p)
-        detail = scroll
+
+        fun show(vararg buttons: Pair<String, () -> Unit>) {
+            val row = LinearLayout(this@TranslatorService)
+            for ((label, action) in buttons) row.addView(TextView(this@TranslatorService).apply {
+                text = label
+                textSize = 15f
+                gravity = Gravity.CENTER
+                minHeight = dp(48)
+                setTextColor(0xFF8AB4F8.toInt())
+                setOnClickListener { action() }
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            box.addView(row)
+            val scroll = ScrollView(this@TranslatorService).apply { addView(box) }
+            val p = params((screenBounds().width() * 0.9).toInt(), LayoutParams.WRAP_CONTENT).apply { gravity = Gravity.CENTER }
+            windows.addView(scroll, p)
+            detail = scroll
+        }
     }
 
     private fun closeDetail() {

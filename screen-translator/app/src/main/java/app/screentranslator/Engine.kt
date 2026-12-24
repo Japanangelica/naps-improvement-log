@@ -22,7 +22,7 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 
-class Block(val text: String, val bounds: Rect, val lineHeight: Int)
+class Block(val text: String, val bounds: Rect, val lineHeight: Int, val who: String? = null)
 
 /** ML Kit: text recognition, language detection, and translation when the better models are unavailable. */
 class Engine {

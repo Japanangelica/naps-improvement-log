@@ -81,7 +81,7 @@ class SmokeTest {
         val bubble = ReflectionHelpers.getField<TextView>(service, "bubble")
         fun menu() = ReflectionHelpers.getField<View?>(service, "menu")
         bubble.performClick()
-        assertEquals(7, texts(menu()!!).size)
+        assertEquals(8, texts(menu()!!).size)
         menu()!!.let {
             it.measure(View.MeasureSpec.makeMeasureSpec(500, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
             it.layout(0, 0, 500, it.measuredHeight)
