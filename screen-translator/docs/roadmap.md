@@ -2,7 +2,7 @@
 
 制定日期：2026/12/24　起點：v2.1　目標：v3.0
 
-需求內容以 [requirements.md](requirements.md) 為準，本文件只說明製作順序、做法及完成標準。
+需求內容以 [requirements.md](requirements.md) 為準，本文件只說明製作順序、做法及完成標準。後續計畫見 [s24-plan.md](s24-plan.md)。
 
 ## 規則
 
