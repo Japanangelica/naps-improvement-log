@@ -1,0 +1,50 @@
+# Never tune prompts on this set: it measures how well unseen chats are translated.
+# from>to | context (o: other, m: me, separated by " / ") | text
+zh>ja|o:先日お送りしたサンプルはいかがでしたか。 / m:我們試戴過了|整體不錯，就是L號偏緊，頭圍59公分的客人戴不下。
+zh>ja|o:発送先はいつもの店舗でよろしいですか。|這次不要寄店裡，直接寄倉庫，地址我等一下傳。
+zh>ja|o:VAS-Zのシールドは4枚でしたね。|對，不過其中一片換成煙燻色。
+zh>ja|o:次回の打ち合わせは木曜日の15時でどうでしょう。|那天我排休，能不能改星期五同一時間？
+zh>ja|o:値上げは4月出荷分からとなります。|那三月底前下的單，還是用舊價格算嗎？
+zh>ja|o:お客様からクレームがあったと伺いました。|不是品質問題，是客人自己裝錯，我們已經處理好了。
+zh>ja||外套拉鍊卡住的那件，工廠說修不了，看你們要換新的還是折讓。
+zh>ja|o:では今回は見送りということで。|不是見送，是數量先減半，其他照舊。
+ja>zh|m:最低訂購量可以降低嗎？|10個からでしたら何とかなるかと思います。
+ja>zh|m:RX-7X的新色什麼時候到？|早くて来月末ですね。ただ、色によっては前後するかもしれません。
+ja>zh|m:その値段で50個お願いします。|社内で一度持ち帰らせてください。
+ja>zh||ご入金の確認が取れておりませんので、行き違いでしたらご容赦ください。
+ja>zh|m:可以給我們獨家販售嗎？|お気持ちは大変ありがたいのですが、他店様との兼ね合いもございまして……。
+ja>zh|o:グローブの件ですが / m:はい|前回と同じMサイズ20双、XLは10双で、黒は不要とのことでよろしかったでしょうか。
+ja>zh|m:明天可以出貨嗎？|明日はちょっと。明後日なら大丈夫です。
+ja>zh||代替品をお送りしますので、不良品は着払いでご返送いただけますと幸いです。
+zh>en|o:Can you ship to Cebu?|可以，但運費要另外算，大概要等7到10天。
+zh>en|o:I'll take the black one.|黑色只剩展示品，介意的話我可以幫你調貨。
+zh>en|o:Is the size exchangeable?|吊牌沒拆、七天內都可以換，但特價品不行。
+zh>en|o:My helmet strap is loose.|你方便的話拿來店裡，我們免費幫你調。
+zh>en||老闆說這個價格已經是底線了，再低就虧本了。
+zh>en|o:Did my order arrive?|還沒，卡在海關，一有消息我馬上通知你。
+zh>en|o:Can I pay the rest next month?|訂金至少要付三成，剩下的取貨時付清。
+zh>en||你上次問的那雙防水手套今天到貨了，要幫你留嗎？
+en>zh|m:這頂要4,800元|That's a bit steep. What if I grab two?
+en>zh|m:外套要留給你嗎？|Yeah hold it, I'll swing by after work, around 7ish.
+en>zh|m:我們只有M號|I'm usually between sizes, does it run small?
+en>zh||Never mind, I found one closer to my place. Thanks though!
+en>zh|m:鏡片已經寄出了|It got here today but it's scratched right in the middle. What are my options?
+en>zh||Would you mind giving me a heads-up before you close early?
+en>zh|m:要不要順便買除霧片？|I'll pass on that, just the helmet is fine.
+en>zh||Payment went through twice, so you owe me one refund of NT$2,350.
+zh>tl|o:Boss, may discount pa ba?|已經是最低價了，不過我可以送你一雙手套。
+zh>tl|o:Kailan po darating yung order ko?|這個星期六會到，到了我再傳訊息給你。
+zh>tl|o:Pwede po bang hulugan?|可以分三期，第一期先付2,000元。
+zh>tl|o:Medyo masikip po yung helmet.|剛開始會比較緊，戴一兩個星期就會變鬆。
+zh>tl||今天店裡很忙，你可以晚上八點以後再來嗎？
+zh>tl|o:Sir, nabasag po yung visor.|鏡片可以單買，一片800元，現場幫你換。
+zh>tl||居留證或護照帶一個來就可以辦分期。
+zh>tl|o:Okay lang po ba kung bukas ko bayaran?|沒關係，明天付也可以，不用急。
+tl>zh|m:你要哪個顏色？|Kahit ano basta hindi pula, tsaka yung mura lang sana.
+tl>zh|m:訂金要2,000元|Naku, wala pa akong ganyan kalaki ngayon. Pwedeng kalahati muna?
+tl>zh||Boss, sakto lang ba 'to sa anak ko? 10 years old pa lang siya.
+tl>zh|m:星期六可以來拿|May pasok ako nun eh, pwede bang ipakuha ko na lang sa kasama ko?
+tl>zh||Nagasgasan na agad yung visor kahit kahapon ko lang binili, papalitan niyo ba?
+tl>zh|m:要幫你留嗎？|Wag na po muna, magpapaalam pa ako sa asawa ko hehe
+tl>zh||Tinatanong ng tropa ko kung meron pa kayong gloves na kagaya nung akin.
+tl>zh|m:已經匯款了嗎？|Oo naman, kanina pang umaga. Paki-check na lang po ulit.

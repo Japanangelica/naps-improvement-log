@@ -1,0 +1,121 @@
+# from>to | context (o: other, m: me, separated by " / ") | text
+zh>ja||請問RX-7X白色L號還有庫存嗎？
+zh>ja|o:RX-7Xの追加注文はいかがなさいますか？|先不用，等過年後再說。
+zh>ja||安全帽3頂請在1月15日前寄出，謝謝。
+zh>ja|o:5%のお値引きでいかがでしょうか。|可以的，那就麻煩您用這個價格報價。
+zh>ja|o:納期が2週間ほど遅れる見込みです。|了解，不過客人已經在等了，能不能先寄一部分？
+zh>ja||上次寄來的手套有兩雙縫線脫落，可以換貨嗎？
+zh>ja|o:パンフレットは何部必要でしょうか。|200份就夠了。
+zh>ja||不好意思，這個價格我們沒辦法接受。
+zh>ja|o:新作ジャケットの発売日は3月20日です。|那台灣可以同步上市嗎？
+zh>ja||匯款已經在昨天下午完成，請幫我確認。
+zh>ja||我們公司春節從2月5日休到2月11日。
+zh>ja|o:サンプルをお送りしましょうか。|好啊，麻煩寄到店裡。
+zh>ja||這款外套有防水嗎？內裡可以拆嗎？
+zh>ja|o:ご注文数は50個で間違いないでしょうか。|不對，是15個。
+zh>ja||促銷活動想從下個月開始，可以提供海報的檔案嗎？
+zh>ja|o:先日の件、いかがでしょうか。|還在跟主管確認，最晚星期五回覆您。
+zh>ja||今年也受您照顧了，明年請多多指教。
+zh>ja||發票上的金額跟訂單不一樣，差了3,500日圓。
+zh>ja|o:在庫はあと2点のみです。|那兩個都幫我留著。
+zh>ja||鏡片刮傷的話可以單買嗎？
+ja>zh|m:RX-7Xを10個注文した場合、5%お値引きいただけますか？|今回はちょっと厳しいかもしれませんね。
+ja>zh||いつもお世話になっております。ご注文の件、確認でき次第ご連絡いたします。
+ja>zh|m:來月の納品は可能ですか？|検討させていただきます。
+ja>zh||誠に申し訳ございませんが、当該商品は生産終了となりました。
+ja>zh||XLは欠品中で、次回入荷は4月上旬の予定です。
+ja>zh|m:請款書はいつ届きますか？|本日中にお送りします。
+ja>zh||恐れ入りますが、12月28日から1月5日まで休業いたします。
+ja>zh||それ、結構です。
+ja>zh|m:サンプルをお送りしましょうか？|結構です。カタログだけで十分です。
+ja>zh||グローブのサイズ感は普段より少し小さめです。
+ja>zh||送料は弊社負担で構いません。
+ja>zh|m:値上げは避けられませんか？|原材料費の高騰により、致し方ない状況でございます。
+ja>zh||お見積もりは税抜き128,000円、有効期限は1月末日です。
+ja>zh||代引きと振込、どちらがよろしいですか？
+ja>zh|m:RX-7Xはまだありますか？|あれはもう出ちゃいました。
+ja>zh||ご査収のほど、よろしくお願いいたします。
+ja>zh||不良品につきましては、着払いでご返送ください。
+ja>zh|m:値引きは可能ですか？|10個以上でしたら考えます。
+ja>zh||ジャケットの脱着式インナーは別売りです。
+ja>zh||明けましておめでとうございます。本年もよろしくお願いいたします。
+zh>en||這頂安全帽有DOT跟ECE認證。
+zh>en|o:Can I return it if it doesn't fit?|七天內可以換尺寸，但是不能退錢。
+zh>en||你的訂單已經到店裡了，營業到晚上九點。
+zh>en|o:Is the price negotiable?|不好意思，這已經是最低價了。
+zh>en|o:How much is the deposit?|訂金1,000元，剩下的取貨時再付。
+zh>en||戴起來如果兩頰很緊是正常的，戴一陣子內襯會變鬆。
+zh>en|o:Do you have the gloves in black?|黑色剛賣完，下週二會補貨。
+zh>en||可以刷卡，也可以分期，但分期要滿3,000元。
+zh>en|o:Can you hold it for me until Friday?|可以，幫你保留到星期五晚上。
+zh>en||過年期間我們休息，初六開始營業。
+zh>en|o:I want the red one.|紅色只剩S號，你要不要試試看？
+zh>en||收據請保留好，保固要用。
+zh>en|o:Does this jacket have armor?|肩膀跟手肘有護具，背部要另外買。
+zh>en||停車場在店後面，免費停兩小時。
+zh>en|o:My visor is broken.|帶來店裡，我幫你看能不能修。
+zh>en||外送不行喔，要自己來拿。
+zh>en|o:I'll come tomorrow.|明天公休，後天再來。
+zh>en||這個牌子的尺寸偏小，建議選大一號。
+zh>en|o:Is it waterproof?|防潑水而已，下大雨還是會濕。
+zh>en||謝謝你的購買，騎車小心！
+en>zh||Do you have this helmet in size L? My head is about 60 cm.
+en>zh|m:The deposit is NT$1,000.|Can I pay the rest next month?
+en>zh||I'll pass for now, thanks though.
+en>zh|m:紅色只剩S號。|That won't work for me.
+en>zh||Could you do 10% off if I get two?
+en>zh||The zipper on my jacket broke after only three weeks.
+en>zh|m:Your order has arrived.|Great, I'll swing by after work around 6:30.
+en>zh||Is this the snug fit one or the regular?
+en>zh||Please find attached the invoice for order TW-2048, due January 31.
+en>zh|m:Do you want us to install the intercom?|Yeah, go for it.
+en>zh||We regret to inform you that the shipment has been delayed due to customs clearance.
+en>zh||How long is the warranty?
+en>zh|m:It's sold out.|Bummer. Let me know when it's back.
+en>zh||Can you hold it for me until Friday?
+en>zh||I was charged twice for the same gloves.
+en>zh||Does the price include the pinlock lens?
+en>zh|m:Would you like the black one?|I'm leaning towards the white one.
+en>zh||My bad, I meant 15 pieces, not 50.
+en>zh||We'd be open to a minimum order of 30 units at $85 each.
+en>zh||No rush, whenever you get a chance.
+zh>tl|o:Pwede po ba hulugan?|可以分期付款，每個月1500披索，分3期。
+zh>tl||你的外套已經到了，明天下午可以來店裡拿。
+zh>tl|o:Magkano po last price?|不好意思，已經是最低價了。
+zh>tl|o:Available pa po ba yung helmet?|還有，剩最後一頂。
+zh>tl||訂金500元，先付才能保留。
+zh>tl|o:Next week pa po sweldo ko.|沒關係，我幫你保留到下週五。
+zh>tl||這頂安全帽是L號，你的頭圍多少？
+zh>tl|o:Pwede po ba palitan ng size?|七天內可以換，要帶收據。
+zh>tl||今天公休，明天早上11點開門。
+zh>tl|o:Legit po ba yan?|是正品，有保固一年。
+zh>tl||下雨天騎車要小心，路很滑。
+zh>tl|o:Nasaan po kayo?|在火車站旁邊，走路五分鐘。
+zh>tl||你想要黑色還是白色？
+zh>tl|o:Pwede po COD?|不行，只能到店付款。
+zh>tl||手套買兩雙打九折。
+zh>tl|o:Kuya, sira po yung strap.|帶來店裡，我免費幫你修。
+zh>tl||你的貨還沒到，到了我會通知你。
+zh>tl|o:Salamat po!|不客氣，有問題再問我。
+zh>tl||你還欠800元，什麼時候方便付？
+zh>tl|o:Pupunta po ako mamaya.|好，我們開到晚上九點。
+tl>zh||Kuya, available pa po ba yung helmet? Magkano po last price?
+tl>zh||Next week pa ang sweldo ko, pwede po ba hulugan?
+tl>zh||Hindi pa dumarating ang order ko.
+tl>zh|m:可以分期付款。|Magkano po monthly at ilang months?
+tl>zh||Pa-reserve naman po, babayaran ko sa Friday.
+tl>zh||Masikip po sa akin yung L, may XL po ba kayo?
+tl>zh|m:Do you want black?|Yung puti na lang po.
+tl>zh||Sorry po, hindi muna ngayon, kulang pa budget ko.
+tl>zh||Nakapagbayad na po ako kahapon, pa-check naman po.
+tl>zh||Saan po ba yung shop niyo? Malapit po ba sa station?
+tl>zh|m:已經是最低價了。|Sige po, kunin ko na.
+tl>zh||May tawad pa po ba kung dalawa kukunin ko?
+tl>zh||Nasira po agad yung zipper, isang linggo pa lang.
+tl>zh||Bukas pa po ba kayo hanggang 9pm?
+tl>zh|m:明天公休。|Ay ganun po ba, sa Sabado na lang.
+tl>zh||Utang muna po, sa katapusan ko babayaran.
+tl>zh||Pasabay po ng gloves, size M.
+tl>zh||Hindi po ako makakapunta mamaya, may overtime kami.
+tl>zh||Original po ba yan o class A?
+tl>zh||Salamat po kuya, ingat po kayo!
